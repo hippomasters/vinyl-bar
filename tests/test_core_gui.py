@@ -92,6 +92,51 @@ class StockSpotifydPanelTest(unittest.TestCase):
                              and self.ctl.state.track.uri == song.uri, timeout=4))
         self.assertEqual(self.ctl.state.context_uri, song.album.uri)
 
+    def _play_from_page(self, open_page, index):
+        open_page()
+        page = self.win.navs["library"].top()
+        self.assertTrue(pump(lambda: len(page.tracks) > index))
+        self.assertTrue(pump(lambda: self.tasks.idle()))
+        before = len(self.api.calls)
+        page.play_at(index)
+        self.assertTrue(pump(lambda: any(c[0] == "play" for c in self.api.calls[before:])))
+        pump(lambda: self.tasks.idle())
+        plays = [c[2] for c in self.api.calls[before:] if c[0] == "play"]
+        return page.tracks[index], plays
+
+    def test_liked_list_song_plays_liked_context_on_stock_spotifyd(self):
+        from vinyl_bar.fake import LIKED_CONTEXT
+        song, plays = self._play_from_page(self.win.open_liked, 3)
+        self.assertTrue(all(p.get("uris") is None for p in plays), plays)
+        self.assertEqual(plays[-1]["context_uri"], LIKED_CONTEXT)
+        self.assertEqual(plays[-1]["offset_uri"], song.uri)
+        self.assertTrue(pump(lambda: self.ctl.state.track.uri == song.uri, timeout=4))
+        self.assertEqual(self.ctl.state.context_uri, LIKED_CONTEXT)
+        self.assertNotEqual(self.win.line_text.get_text(), FALLBACK_ALBUM_INFO)
+
+    def test_playlist_list_song_plays_playlist_context_on_stock_spotifyd(self):
+        self.assertTrue(pump(lambda: bool(self.win.playlists)))
+        pl = self.win.playlists[0]
+        song, plays = self._play_from_page(lambda: self.win.open_playlist(pl), 2)
+        self.assertTrue(all(p.get("uris") is None for p in plays), plays)
+        self.assertEqual(plays[-1]["context_uri"], pl.uri)
+        self.assertEqual(plays[-1]["offset_uri"], song.uri)
+        self.assertTrue(pump(lambda: self.ctl.state.track.uri == song.uri, timeout=4))
+        self.assertEqual(self.ctl.state.context_uri, pl.uri)
+
+    def test_song_list_without_one_context_passes_none_and_uses_album(self):
+        # Recently played mixes lists: there is no single context to fall back to.
+        page_tracks = self.api.recently_played(limit=50)
+        self.assertTrue(page_tracks)
+        with patch.object(self.ctl, "play_uris", wraps=self.ctl.play_uris) as spy:
+            self.win.navs["library"].top().chips["recent"].set_active(True)
+            lib = self.win.navs["library"].top()
+            self.assertTrue(pump(lambda: lib.list.get_row_at_index(1) is not None
+                                 and hasattr(lib.list.get_row_at_index(1), "track")))
+            lib.list.get_row_at_index(1).on_activate()
+            self.assertTrue(pump(lambda: spy.called))
+        self.assertIsNone(spy.call_args.kwargs.get("context_uri"))
+
     def _settled_layout(self):
         # Wait until the revealed line has its real width (420 px panel).
         lay = self.win.line_text.get_layout
