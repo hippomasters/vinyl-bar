@@ -24,6 +24,7 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024
 class HTTPSOnlyRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not newurl.startswith("https://"):
+            fp.close()  # refused: do not leave the response to the garbage collector
             raise errors.VinylBarError("Bad cover redirect")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -40,6 +41,7 @@ def default_fetch(url: str) -> bytes:
         with opener.open(url, timeout=10) as resp:
             data = resp.read(MAX_IMAGE_BYTES + 1)
     except urllib.error.HTTPError as e:
+        e.close()
         raise errors.ApiError(e.code, "cover") from None
     except (urllib.error.URLError, OSError, TimeoutError):
         raise errors.NoConnection() from None

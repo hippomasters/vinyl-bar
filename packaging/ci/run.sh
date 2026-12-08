@@ -24,13 +24,20 @@ FEDORA_TEST="sway dbus-daemon make git lua python3-pip python3-setuptools util-l
 USER_NAME=builder
 SRC_HOME=/home/$USER_NAME/src
 
-# Some tests leave urllib response objects (HTTPError, addinfourl) for the
-# garbage collector. On Python 3.14+ the ResourceWarning can fire while a
-# later test captures stderr (test_status ... test_no_debug_log_by_default),
-# which fails that test at random. Hide only that warning class.
-PYW="-W ignore::ResourceWarning"
+# Turn ResourceWarnings (unclosed files, sockets, HTTP responses) into errors.
+# A warning raised in a destructor is only printed ("Exception ignored ..."),
+# so check_no_leaks also fails the job if a test log mentions one.
+PYW="-W error::ResourceWarning"
 
 log() { printf '\n=== %s ===\n' "$*"; }
+
+check_no_leaks() {
+    # "ResourceWarning:" is the warning itself (dbus-daemon logs echo the
+    # command line, which names the -W option without a colon).
+    if grep -n "ResourceWarning:" "$1"; then
+        echo "a test leaked a resource (see ResourceWarning above)"; exit 1
+    fi
+}
 
 deps() {
     case $1 in
@@ -82,7 +89,13 @@ user_tests() {
     python3 --version
 
     log "non-GUI tests (no display)"
-    env -u WAYLAND_DISPLAY -u DISPLAY python3 $PYW -m unittest discover -s tests
+    rc=0
+    env -u WAYLAND_DISPLAY -u DISPLAY python3 $PYW -m unittest discover -s tests 2>&1 \
+        | tee /tmp/nogui.log || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "non-GUI tests failed (exit $rc)"; exit "$rc"
+    fi
+    check_no_leaks /tmp/nogui.log
 
     log "full suite under headless sway"
     start_sway
@@ -93,6 +106,7 @@ user_tests() {
     if [ "$rc" -ne 0 ]; then
         echo "test suite failed (exit $rc)"; exit "$rc"
     fi
+    check_no_leaks /tmp/suite.log
     echo "Skipped tests:"; grep -E '\.\.\. skipped' /tmp/suite.log || echo "  (none)"
     # The skip note is on the same line as the test name; "ok" may not be
     # (warnings can come between), so count names and skips only.

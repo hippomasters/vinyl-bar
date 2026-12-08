@@ -26,11 +26,14 @@ class CoverDownloadSafetyTest(unittest.TestCase):
         image = urllib.response.addinfourl(io.BytesIO(b'image'), Message(),
                                            'http://images.example/cover', 200)
         image.msg = 'OK'
+        self.addCleanup(image.close)  # never fetched: the downgrade is refused first
         with patch.object(urllib.request.HTTPSHandler, 'https_open', return_value=redirect), \
                 patch.object(urllib.request.HTTPHandler, 'http_open', return_value=image) as plain:
             with self.assertRaises(errors.VinylBarError):
                 default_fetch('https://images.example/cover')
             plain.assert_not_called()
+        # The refused redirect response is closed, not left to the garbage collector.
+        self.assertTrue(redirect.fp.closed)
 
 
 class CoverFileSafetyTest(unittest.TestCase):

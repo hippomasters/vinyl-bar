@@ -260,6 +260,14 @@ class WorkflowTest(unittest.TestCase):
             for word in ("retry", "rerun", "continue-on-error"):
                 self.assertFalse(word in text, f"{word!r} in {path}")
 
+    def test_resource_warnings_are_errors_not_hidden(self):
+        pkgbuild = (ROOT / "packaging/arch/PKGBUILD").read_text()
+        for path, text in ((CI_SCRIPT, CI_SCRIPT.read_text()), (WORKFLOW, WORKFLOW.read_text()),
+                           ("PKGBUILD", pkgbuild)):
+            self.assertNotIn("ignore::ResourceWarning", text, path)
+        self.assertIn('PYW="-W error::ResourceWarning"', CI_SCRIPT.read_text())
+        self.assertIn("python -W error::ResourceWarning -m unittest", pkgbuild)
+
 
 if __name__ == "__main__":
     unittest.main()
