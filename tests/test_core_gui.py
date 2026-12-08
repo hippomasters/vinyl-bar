@@ -93,5 +93,66 @@ class StockSpotifydPanelTest(unittest.TestCase):
         self.assertEqual(self.ctl.state.context_uri, song.album.uri)
 
 
+@unittest.skipUnless(READY, "GTK4/libadwaita and a display are required")
+class PlayerOffHintTest(unittest.TestCase):
+    """The "Player is not running" state names the right player and only
+    offers Start when systemd can start spotifyd."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = Adw.Application(application_id="io.github.hippomasters.VinylBar.OffHintTests")
+        cls.app.register(None)
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.env = patch.dict(os.environ, {"XDG_CACHE_HOME": self.temp.name,
+                                          "XDG_CONFIG_HOME": self.temp.name,
+                                          "VINYL_BAR_FAKE": "1"})
+        self.env.start()
+        self.tasks = Tasks(GLib.idle_add)
+        self.covers = Tasks(GLib.idle_add)
+        self.win = self.ctl = None
+
+    def open(self, can_start: bool):
+        self.player = FakePlayer(running=False)
+        self.player.can_start = can_start
+        self.ctl = Controller(FakeSpotify(delay=0, scenario="idle"), self.player,
+                              settings.Settings(), self.tasks)
+        self.win = PanelWindow(self.app, self.ctl, self.tasks, self.covers,
+                               settings.Settings(), None, None)
+        self.win.present()
+        self.ctl.start()
+        self.assertTrue(pump(lambda: self.ctl.mode == "off"))
+
+    def tearDown(self):
+        if self.ctl is not None:
+            self.ctl.stop()
+        if self.win is not None:
+            self.win.destroy()
+        pump(lambda: self.tasks.idle() and self.covers.idle())
+        self.tasks.shutdown()
+        self.covers.shutdown()
+        self.env.stop()
+        self.temp.cleanup()
+
+    def test_other_player_says_start_your_player_without_button(self):
+        self.open(can_start=False)
+        self.assertEqual(self.win.np.title.get_text(), "Player is not running")
+        self.assertEqual(self.win.np.sub.get_text(), "Start your Spotify player.")
+        self.assertFalse(self.win.np.start_btn.get_visible())
+
+    def test_spotifyd_with_user_unit_offers_start(self):
+        self.open(can_start=True)
+        self.assertEqual(self.win.np.sub.get_text(), "spotifyd is stopped.")
+        self.assertTrue(self.win.np.start_btn.get_visible())
+
+    def test_hint_change_while_off_updates_the_text(self):
+        self.open(can_start=True)
+        self.player.can_start = False
+        self.ctl.poll()
+        self.assertTrue(pump(lambda: self.win.np.sub.get_text() == "Start your Spotify player."))
+        self.assertFalse(self.win.np.start_btn.get_visible())
+
+
 if __name__ == "__main__":
     unittest.main()

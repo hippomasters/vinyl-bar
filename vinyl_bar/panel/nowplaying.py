@@ -195,6 +195,7 @@ class NowPlaying(Gtk.Box):
         ctl.on("track", self._on_track)
         ctl.on("mode", self._on_mode)
         ctl.on("player-started", self._on_started)
+        ctl.on("player-hint", self._on_player_hint)
         self._on_mode(ctl.mode)
         self._on_state(ctl.state)
 
@@ -213,6 +214,17 @@ class NowPlaying(Gtk.Box):
         self.start_btn.set_sensitive(False)
         self.start_btn.get_child().get_last_child().set_text("Starting…")
         self.ctx.ctl.start_player()
+
+    def _off_hint(self) -> tuple[str, bool]:
+        """(second line, offer Start) for the player-off state. Start is only
+        offered when the player is spotifyd with a systemd user unit."""
+        hint = getattr(self.ctx.ctl, "off_hint", None)
+        return hint() if hint is not None else ("Start your Spotify player.", False)
+
+    def _on_player_hint(self, text, show_button):
+        if self.ctx.ctl.mode == "off":
+            self.sub.set_text(text)
+            self.start_btn.set_visible(show_button)
 
     def _on_started(self, _ok):
         self.start_btn.set_sensitive(True)
@@ -257,13 +269,13 @@ class NowPlaying(Gtk.Box):
         self.album.set_visible(song)
         self.heart.set_visible(song)
         self.sub.set_visible(not song)
-        self.start_btn.set_visible(off)
+        self.start_btn.set_visible(off and self._off_hint()[1])
         self.controls.set_visible(not login)
         self.controls.set_sensitive(song)
         if off:
             self.controls.add_css_class("dim30")
             self.title.set_text("Player is not running")
-            self.sub.set_text("spotifyd is stopped.")
+            self.sub.set_text(self._off_hint()[0])
         else:
             self.controls.remove_css_class("dim30")
         if login:
