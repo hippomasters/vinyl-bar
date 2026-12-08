@@ -59,11 +59,10 @@ class PanelWindow(Gtk.ApplicationWindow):
         self.set_title("Vinyl Bar")
         self.set_decorated(False)
         self.set_resizable(False)
+        self.set_default_size(PANEL_W, PANEL_H)
         self.add_css_class("vinyl")
         if layer_shell is not None:
             self._setup_layer(layer_shell, placement)
-        else:
-            self.set_default_size(PANEL_W, PANEL_H)
 
         # ---- layout ----
         self.root = vbox(classes=("panel",))
@@ -440,9 +439,7 @@ class PanelWindow(Gtk.ApplicationWindow):
             return False
         ctl = self.ctl
         if action == "back":
-            if typing:
-                self.expand()
-            elif not self.back():
+            if not self.back():
                 self.get_application().quit()
         elif action == "play-pause":
             ctl.play_pause()

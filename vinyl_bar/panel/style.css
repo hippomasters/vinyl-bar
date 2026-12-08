@@ -45,7 +45,9 @@ window.vinyl-catcher {
 }
 
 .vinyl label { color: inherit; }
-.vinyl *:focus-visible { outline: 1px solid rgba(240, 232, 216, 0.35); outline-offset: -1px; }
+.vinyl button:focus-visible, .vinyl row:focus-visible, .vinyl text:focus-visible {
+  outline: 1px solid rgba(240, 232, 216, 0.35); outline-offset: -1px;
+}
 
 /* ---------- type ---------- */
 .vinyl .icon {
@@ -351,8 +353,9 @@ window.vinyl-catcher {
 .vinyl .about { margin: 14px 10px 4px 10px; font-size: 11px; color: rgba(240, 232, 216, 0.46); }
 
 /* login view */
-.vinyl .login { padding: 18px 18px 23px 18px; }
+.vinyl .login { padding: 18px 18px 29px 18px; }
 .vinyl .login .errorline { margin: -3px 0 0 0; min-height: 37px; }
+.vinyl .login .errorline label:not(.icon) { color: rgba(240, 232, 216, 0.86); }
 .vinyl .login .section-label { margin-top: 22px; margin-bottom: 3px; }
 .vinyl .hairline.login-mode { margin-top: 18px; }
 .vinyl .step { font-size: 13px; color: rgba(240, 232, 216, 0.86); margin-top: 5px; }

@@ -80,8 +80,9 @@ only when `VINYL_BAR_DEV_WINDOW=1` is set for development.
   entries in a worker, keeping the real queue order. The Web API has no queue-
   jump call. A rate limit during a long jump is shown rather than hidden.
 - The gear opens notices on/off, swipe direction, cover-cache size, cache Clear,
-  and Log out. Logging out needs a second click, then deletes local account data
-  through `auth.logout()`.
+  and Log out. Logging out needs a second click, deletes local account data
+  through `auth.logout()`, then closes the panel. In-flight cover downloads cannot
+  recreate the deleted cache.
 - The small Spotify mark opens the current song or page in Spotify. Each item's
   context menu has Open in Spotify too.
 
@@ -94,7 +95,7 @@ Keyboard shortcuts:
 | Left / Right | Seek −10 / +10 seconds (not while typing) |
 | Ctrl+F or `/` | Search |
 | Ctrl+1 / Ctrl+2 / Ctrl+3 | Library / Search / Queue |
-| Esc | Leave the Search field, back one page, then close |
+| Esc | Back one page, then close (also while typing in Search) |
 
 Song-change notices are off by default. When enabled, they use the desktop's
 `org.freedesktop.Notifications` service (for example swaync), with title, artist,

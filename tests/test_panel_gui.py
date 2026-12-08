@@ -128,6 +128,13 @@ class PanelGtkTest(unittest.TestCase):
         pump(timeout=0.2)
         self.assertEqual(self.win.head.get_visible_child_name(), "full")
 
+    def test_escape_closes_search_even_while_typing(self):
+        self.win.show_tab("search")
+        self.assertTrue(pump(lambda: self.win._compact))
+        with patch.object(self.app, "quit") as quit_app:
+            self.win._key(None, Gdk.KEY_Escape, 0, Gdk.ModifierType(0))
+            quit_app.assert_called_once()
+
     def test_search_only_plays_the_picked_song(self):
         self.win.show_tab("search")
         root = self.win.navs["search"].top()
@@ -235,6 +242,13 @@ class PanelGtkTest(unittest.TestCase):
         self.ctl.step_volume(+1)
         self.assertEqual(self.ctl.volume(), 77)
         self.assertTrue(pump(lambda: any(c[0] == "set_volume" for c in self.api.calls)))
+
+    def test_failed_playback_write_restores_confirmed_state(self):
+        self.api.fail("pause", errors.NoConnection())
+        self.ctl.play_pause()
+        self.assertFalse(self.ctl.state.is_playing)  # immediate UI response
+        self.assertTrue(pump(lambda: self.win.line_rev.get_reveal_child()))
+        self.assertTrue(self.ctl.state.is_playing)   # failed write must not change playback
 
     def test_like_unlike(self):
         self.assertTrue(self.ctl.liked)

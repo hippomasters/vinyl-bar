@@ -25,6 +25,8 @@ class Controller:
         self.tasks = tasks
         self.state = None  # PlaybackState | None
         self.fetched_at = time.monotonic()
+        self._confirmed_state = None
+        self._confirmed_at = self.fetched_at
         self.liked: bool | None = None
         self.mode = "loading"  # loading | normal | off | login
         self._listeners: dict[str, list] = {}
@@ -105,6 +107,7 @@ class Controller:
             return  # a fresh optimistic change is still on its way to Spotify
         self.emit("ok")
         self._set_mode(mode)
+        self._confirmed_state, self._confirmed_at = st, at
         self._set_state(st, at)
 
     def _poll_failed(self, e) -> None:
@@ -177,6 +180,8 @@ class Controller:
             self._hold_until = 0.0
             if revert:
                 revert()
+            elif self._confirmed_state is not None:
+                self._set_state(self._confirmed_state, self._confirmed_at)
             self.handle_error(e)
             self.refresh_soon(50)
 

@@ -8,6 +8,6 @@ path = sys.argv[1]
 src = cairo.ImageSurface.create_from_png(path)
 dst = cairo.ImageSurface(cairo.FORMAT_RGB24, 900, 720)
 c = cairo.Context(dst)
-c.set_source_surface(src, -1019, -360)
+c.set_source_surface(src, -1020, -360)
 c.paint()
 dst.write_to_png(path)
