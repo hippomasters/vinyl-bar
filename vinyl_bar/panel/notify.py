@@ -23,7 +23,9 @@ def track_changed(track, cover_cache=None) -> None:
              "category": GLib.Variant("s", "x-vinyl-bar.track")}
     if icon:
         hints["image-path"] = GLib.Variant("s", icon)
-    params = GLib.Variant("(susssasa{sv}i)", ("Vinyl Bar", _last_id, icon, track.name,
+    # Escape both fields: some daemons (swaync too) render markup in the summary.
+    params = GLib.Variant("(susssasa{sv}i)", ("Vinyl Bar", _last_id, icon,
+                                               GLib.markup_escape_text(track.name),
                                                GLib.markup_escape_text(body), [], hints, 5000))
 
     def done(conn, res):
