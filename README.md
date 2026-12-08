@@ -13,8 +13,13 @@ This is development code, not a finished release. See
 
 Public domain: [The Unlicense](LICENSE). Anyone may use, copy, change, sell or
 share this code for any purpose, with no conditions. This covers the Vinyl Bar
-code in this repository only. spotifyd and other dependencies keep their own
-licenses.
+code in this repository only. The repository contains no third-party code,
+fonts, images or binaries. Runtime dependencies are used, not bundled, and keep
+their own licenses: requests (Apache-2.0), PyGObject, GTK 4, libadwaita
+(LGPL-2.1-or-later), gtk4-layer-shell (MIT), playerctl (LGPL-3.0), Waybar (MIT),
+spotifyd (GPL-3.0, a separate program). If you share a patched spotifyd binary,
+the GPL requires you to share its source and patch too. "Spotify" is a
+trademark of Spotify AB; this project is not made or endorsed by Spotify.
 
 ## Install
 
