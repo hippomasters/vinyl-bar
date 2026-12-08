@@ -1,5 +1,4 @@
 """Local-only security regressions; no accounts or outbound HTTP."""
-import os
 import tempfile
 import threading
 import unittest
@@ -57,7 +56,7 @@ class CoverFileSafetyTest(unittest.TestCase):
                     cache.get('https://img/1')
                 except errors.VinylBarError:
                     pass  # closing is allowed to cancel the download
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - the test records any failure
                     problems.append(e)
 
             def close():

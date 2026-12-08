@@ -14,7 +14,6 @@ import unittest
 import xml.etree.ElementTree as ET  # noqa: S405
 from contextlib import redirect_stderr
 from pathlib import Path
-from unittest import mock
 
 from vinyl_bar import errors, status
 from vinyl_bar.fake_player import FakePlayer

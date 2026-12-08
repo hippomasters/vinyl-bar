@@ -442,7 +442,7 @@ class LogoutTests(TempHome):
         def refresh():
             try:
                 session.access_token()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - the test records any failure
                 failures.append(exc)
 
         def logout():

@@ -179,7 +179,7 @@ class DispatchTests(unittest.TestCase):
     def test_ctl_commands(self):
         for cmd in ("next", "prev", "toggle", "vol-up", "vol-down", "play-pause"):
             calls = []
-            mod = fake_module("vinyl_bar.ctl", run=lambda argv: calls.append(argv) or 0)
+            mod = fake_module("vinyl_bar.ctl", run=lambda argv, calls=calls: calls.append(argv) or 0)
             with self.subTest(cmd=cmd), mock.patch.dict(sys.modules, {"vinyl_bar.ctl": mod}):
                 code, _, _ = run_cli("ctl", cmd)
                 self.assertEqual((code, calls), (0, [[cmd]]))

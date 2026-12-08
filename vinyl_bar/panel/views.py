@@ -666,10 +666,12 @@ class SearchRoot(Page):
                 return
             any_hit = True
             # "More" opens the full list (pages of 10), like the mock-up: always shown.
-            more = (lambda: ctx.push(SearchMorePage(ctx, q, kind, title)))
+            def more():
+                ctx.push(SearchMorePage(ctx, q, kind, title))
+
             self.results.append(section(title, more))
             lb = new_list()
-            for i, item in enumerate(page.items[:SEARCH_PREVIEW]):
+            for item in page.items[:SEARCH_PREVIEW]:
                 lb.append(make(item))
             self.results.append(lb)
 

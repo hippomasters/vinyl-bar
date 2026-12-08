@@ -42,3 +42,18 @@ include-package-data = false
 
 [tool.setuptools.dynamic]
 version = {attr = "vinyl_bar.__version__"}
+
+# Lint (CI job "lint"; ruff version pinned in requirements-dev.txt).
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+# pyflakes, real errors, bugbear, blind except.
+select = ["E4", "E7", "E9", "F", "B", "BLE"]
+
+[tool.ruff.lint.per-file-ignores]
+# PyGObject needs gi.require_version() before `from gi.repository import ...`.
+"vinyl_bar/panel/*.py" = ["E402"]
+"tests/panel_screens.py" = ["E402"]
