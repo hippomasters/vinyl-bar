@@ -330,6 +330,49 @@ class Player:
         if not self.spotifyd_running():
             raise errors.PlayerNotRunning()
 
+    # -- MPRIS only (no Web API fallback; return False when not possible) --
+
+    LOCAL_METHODS = ("Play", "Pause", "PlayPause", "Next", "Previous")
+
+    def local_command(self, method: str) -> bool:
+        """Send Play/Pause/PlayPause/Next/Previous over MPRIS only."""
+        if method not in self.LOCAL_METHODS:
+            raise ValueError(f"not an MPRIS player command: {method}")
+        return self._mpris_call(method)
+
+    def local_seek(self, ms: int) -> bool:
+        """Jump to `ms` over MPRIS (SetPosition; Seek when there is no track ID)."""
+        name = self.mpris_name()
+        if not name:
+            return False
+        target_us = max(0, int(ms)) * 1000
+        try:
+            props = self._bus.get_all(name, MPRIS_PATH, PLAYER_IFACE)
+            meta = props.get("Metadata") or {}
+            track_id = meta.get("mpris:trackid") if isinstance(meta, dict) else None
+            if isinstance(track_id, str) and track_id.startswith("/"):
+                self._bus.call(name, MPRIS_PATH, PLAYER_IFACE, "SetPosition", "ox",
+                               (track_id, target_us))
+            else:
+                pos = props.get("Position")
+                pos = int(pos) if isinstance(pos, (int, float)) and not isinstance(pos, bool) else 0
+                self._bus.call(name, MPRIS_PATH, PLAYER_IFACE, "Seek", "x", (target_us - pos,))
+            return True
+        except (BusError, TypeError, ValueError):
+            return False
+
+    def local_set_volume(self, pct: int) -> bool:
+        """Set the volume (0-100 %) over MPRIS."""
+        name = self.mpris_name()
+        if not name:
+            return False
+        value = max(0.0, min(1.0, round(int(pct) / 100.0, 2)))
+        try:
+            self._bus.set_property(name, MPRIS_PATH, PLAYER_IFACE, "Volume", "d", value)
+            return True
+        except BusError:
+            return False
+
     def play_pause(self) -> None:
         if self._mpris_call("PlayPause"):
             return

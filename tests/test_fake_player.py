@@ -102,6 +102,33 @@ class FakePlayerTest(unittest.TestCase):
         p = FakePlayer.from_env({"VINYL_BAR_FAKE_STATE": "off"})
         self.assertTrue(p.can_start_player())
 
+    def test_local_commands_off_by_default(self):
+        p = FakePlayer(SONG)
+        self.assertFalse(p.local_command("Pause"))
+        self.assertFalse(p.local_seek(10))
+        self.assertFalse(p.local_set_volume(10))
+        self.assertEqual(p.state().status, "Playing")
+
+    def test_local_commands_when_enabled(self):
+        p = FakePlayer(SONG)
+        p.local_mpris = True
+        self.assertTrue(p.local_command("Pause"))
+        self.assertEqual(p.state().status, "Paused")
+        self.assertTrue(p.local_command("Play"))
+        self.assertEqual(p.state().status, "Playing")
+        self.assertTrue(p.local_seek(10_000))
+        self.assertEqual(p.state().position_us, 10_000_000)
+        self.assertTrue(p.local_set_volume(30))
+        self.assertEqual(p.state().volume, 0.3)
+        self.assertTrue(p.local_command("Next"))
+        self.assertEqual([c[1] for c in p.calls if c[0] == "local"],
+                         ["Pause", "Play", "seek", "volume", "Next"])
+        p.fail["local_command"] = RuntimeError("bus gone")
+        self.assertFalse(p.local_command("Pause"))
+        p.set_state(LocalState(status="Off"))
+        del p.fail["local_command"]
+        self.assertFalse(p.local_command("Pause"))
+
 
 if __name__ == "__main__":
     unittest.main()

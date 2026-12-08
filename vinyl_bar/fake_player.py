@@ -33,6 +33,9 @@ class FakePlayer:
         self.fail: dict[str, BaseException] = {}
         # Whether `systemctl --user start spotifyd` can start the player.
         self.can_start = True
+        # Whether the local_* MPRIS-only commands work. Off by default so the
+        # fake panel (VINYL_BAR_FAKE=1) keeps using FakeSpotify for state.
+        self.local_mpris = False
 
     @classmethod
     def from_env(cls, env=None) -> "FakePlayer":
@@ -139,6 +142,41 @@ class FakePlayer:
     def subscribe(self, callback: Callable[..., None]) -> None:
         self._check("subscribe")
         self._subscribers.append(callback)
+
+    # --- MPRIS-only commands (see player.Player.local_*) ---------------
+    def _local_ready(self, name: str) -> bool:
+        try:
+            self._check(name)
+        except Exception:  # noqa: BLE001 - like a D-Bus failure: report False
+            return False
+        return self.local_mpris and self.mpris_name() is not None
+
+    def local_command(self, method: str) -> bool:
+        if method not in ("Play", "Pause", "PlayPause", "Next", "Previous"):
+            raise ValueError(f"not an MPRIS player command: {method}")
+        if not self._local_ready("local_command"):
+            return False
+        self._record("local", method)
+        status = self._state.status
+        if method == "Pause" or (method == "PlayPause" and status == "Playing"):
+            self._update(status="Paused")
+        elif method in ("Play", "PlayPause"):
+            self._update(status="Playing")
+        return True
+
+    def local_seek(self, ms: int) -> bool:
+        if not self._local_ready("local_seek"):
+            return False
+        self._record("local", "seek", int(ms))
+        self._update(position_us=max(0, int(ms)) * 1000)
+        return True
+
+    def local_set_volume(self, pct: int) -> bool:
+        if not self._local_ready("local_set_volume"):
+            return False
+        self._record("local", "volume", int(pct))
+        self._update(volume=max(0.0, min(1.0, round(int(pct) / 100, 2))))
+        return True
 
     def start_spotifyd(self) -> None:
         self._record("start_spotifyd")

@@ -235,6 +235,34 @@ class Controller:
 
         self._act(run, **kwargs)
 
+    def _local_target(self) -> bool:
+        """GTK thread: is the displayed, active device the configured local one?"""
+        st = self.state
+        dev = st.device if st is not None else None
+        return bool(dev is not None and dev.is_active
+                    and dev.name.strip().casefold() == self.settings.device_name.strip().casefold())
+
+    def _local_first(self, local_name: str, local_args: tuple, fn, *args, **kwargs) -> None:
+        """Do a playback command over the local player (MPRIS) when the
+        configured device is the active one and its MPRIS player is present;
+        otherwise, or if MPRIS fails, over the Web API on the displayed device.
+        Local control keeps working when Spotify's servers do not answer."""
+        local = getattr(self.player, local_name, None) if self._local_target() else None
+        name = (self.state.device.name if self.state and self.state.device
+                else self.settings.device_name)
+
+        def run():
+            if local is not None:
+                try:
+                    if local(*local_args):
+                        return None
+                except Exception:  # noqa: BLE001 - any local failure: use the Web API
+                    pass
+            dev = self.client.find_device(name)
+            return fn(*args, device_id=dev.id)
+
+        self._act(run, **kwargs)
+
     # ---- actions -----------------------------------------------------------
     def play_pause(self) -> None:
         st = self.state
@@ -245,10 +273,10 @@ class Controller:
             return
         if st.is_playing:
             self._optimistic(is_playing=False)
-            self._device_act(self.client.pause)
+            self._local_first("local_command", ("Pause",), self.client.pause)
         else:
             self._optimistic(is_playing=True)
-            self._device_act(self.client.resume)
+            self._local_first("local_command", ("Play",), self.client.resume)
 
     def _start_on_vinyl(self):
         dev = self.client.ensure_vinyl_device(self.settings)
@@ -256,12 +284,12 @@ class Controller:
 
     def next(self) -> None:
         if self.mode == "normal":
-            self._device_act(self.client.next, refresh=True)
+            self._local_first("local_command", ("Next",), self.client.next, refresh=True)
             self.refresh_soon(900)
 
     def previous(self) -> None:
         if self.mode == "normal":
-            self._device_act(self.client.previous)
+            self._local_first("local_command", ("Previous",), self.client.previous)
             self.refresh_soon(900)
 
     def seek(self, ms: int) -> None:
@@ -271,7 +299,7 @@ class Controller:
         ms = max(0, min(int(ms), st.track.duration_ms))
         self._optimistic(progress_ms=ms)
         self.fetched_at = time.monotonic()
-        self._device_act(self.client.seek, ms)
+        self._local_first("local_seek", (ms,), self.client.seek, ms)
 
     def seek_by(self, delta_ms: int) -> None:
         st = self.state
@@ -334,7 +362,8 @@ class Controller:
         self._vol_id = None
         pct, self._vol_pending = self._vol_pending, None
         if pct is not None:
-            self._device_act(self.client.set_volume, pct, refresh=False, key="volume")
+            self._local_first("local_set_volume", (pct,), self.client.set_volume, pct,
+                              refresh=False, key="volume")
         return GLib.SOURCE_REMOVE
 
     def volume(self) -> int | None:

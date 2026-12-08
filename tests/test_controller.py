@@ -2,14 +2,17 @@
 the player-off hint. Tasks run at once on the calling thread."""
 
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 from vinyl_bar import errors
 from vinyl_bar.fake import FakeSpotify
-from vinyl_bar.fake_player import FakePlayer
+from vinyl_bar.fake_player import DEMO, FakePlayer
 from vinyl_bar.models import LocalState
 from vinyl_bar.panel.controller import FALLBACK_ALBUM_INFO, FALLBACK_LIST_INFO, Controller
 from vinyl_bar.settings import Settings
+
+DEMO_LOCAL = DEMO
 
 
 class ImmediateTasks:
@@ -108,6 +111,105 @@ class FallbackTest(unittest.TestCase):
         ctl = Controller(old, None, Settings(), ImmediateTasks())
         ctl.play_uris(["spotify:track:x"])
         self.assertEqual(old.calls, [{"device_id": "d", "uris": ["spotify:track:x"]}])
+
+
+class LocalFirstTest(unittest.TestCase):
+    """Field bug: Web API 502 during an internet drop blocked pause, while MPRIS worked."""
+
+    def setUp(self):
+        p = patch.object(Controller, "refresh_soon")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def make(self, local=True, scenario="playing"):
+        from vinyl_bar.api import ServerUnavailable
+
+        sp = FakeSpotify(scenario=scenario)
+        player = FakePlayer(DEMO_LOCAL)
+        player.local_mpris = local
+        ctl, sp, infos, problems = make(sp, player)
+        for m in ("pause", "resume", "next", "previous", "seek", "set_volume", "find_device"):
+            sp.fail(m, ServerUnavailable(502, "Bad gateway"))
+        return ctl, sp, player, problems
+
+    def web_calls(self, sp):
+        return [c[0] for c in sp.calls if c[0] in ("pause", "resume", "next", "previous", "seek",
+                                                   "set_volume", "find_device")]
+
+    def local_calls(self, player):
+        return [c[1] for c in player.calls if c[0] == "local"]
+
+    def test_pause_resume_next_previous_use_mpris_during_outage(self):
+        ctl, sp, player, problems = self.make()
+        ctl.play_pause()
+        ctl.state = replace(ctl.state, is_playing=False)
+        ctl.play_pause()
+        ctl.next()
+        ctl.previous()
+        self.assertEqual(problems, [])
+        self.assertEqual(self.local_calls(player), ["Pause", "Play", "Next", "Previous"])
+        self.assertEqual(self.web_calls(sp), [])
+
+    def test_seek_and_volume_use_mpris(self):
+        ctl, sp, player, problems = self.make()
+        ctl.seek(30_000)
+        ctl._vol_pending = 40
+        ctl._send_volume()
+        self.assertEqual(problems, [])
+        self.assertEqual(self.local_calls(player), ["seek", "volume"])
+        self.assertEqual(self.web_calls(sp), [])
+
+    def test_no_mpris_falls_back_to_web_and_shows_friendly_error(self):
+        ctl, sp, player, problems = self.make(local=False)
+        ctl.play_pause()
+        self.assertIn("find_device", self.web_calls(sp))
+        self.assertEqual(len(problems), 1)
+        self.assertEqual(problems[0].user_message, "Spotify is not answering. Try again in a moment.")
+
+    def test_mpris_failure_falls_back_to_web(self):
+        ctl, sp, player, problems = self.make()
+        sp.clear_failures()
+        player.fail["local_command"] = RuntimeError("bus gone")
+        ctl.play_pause()
+        self.assertEqual(problems, [])
+        self.assertIn("pause", self.web_calls(sp))
+        self.assertFalse(sp.playback_state().is_playing)
+
+    def test_other_active_device_uses_web_api_only(self):
+        ctl, sp, player, problems = self.make(scenario="phone")
+        sp.clear_failures()
+        phone = ctl.state.device
+        self.assertNotEqual(phone.name, "Vinyl")
+        ctl.play_pause()
+        self.assertEqual(self.local_calls(player), [])
+        pauses = [c for c in sp.calls if c[0] == "pause"]
+        self.assertEqual(pauses[-1][2]["device_id"], phone.id)
+
+    def test_inactive_configured_device_uses_web_api(self):
+        ctl, sp, player, problems = self.make()
+        sp.clear_failures()
+        ctl.state = replace(ctl.state, device=replace(ctl.state.device, is_active=False))
+        ctl.next()
+        self.assertEqual(self.local_calls(player), [])
+        self.assertIn("next", self.web_calls(sp))
+
+    def test_player_without_local_commands_uses_web_api(self):
+        sp = FakeSpotify()
+        ctl, sp, _, problems = make(sp, player=object())
+        ctl.next()
+        self.assertEqual(problems, [])
+        self.assertIn("next", [c[0] for c in sp.calls])
+
+    def test_shuffle_repeat_and_play_still_use_web_api(self):
+        ctl, sp, player, problems = self.make()
+        sp.clear_failures()
+        ctl.toggle_shuffle()
+        ctl.cycle_repeat()
+        ctl.play_uris([sp.saved_tracks(0, 1).items[0].uri])
+        self.assertEqual(self.local_calls(player), [])
+        names = [c[0] for c in sp.calls]
+        for m in ("set_shuffle", "set_repeat", "play_tracks"):
+            self.assertIn(m, names)
 
 
 class OffHintTest(unittest.TestCase):

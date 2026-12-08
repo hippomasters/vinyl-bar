@@ -594,6 +594,54 @@ class CanStartTests(unittest.TestCase):
         self.assertEqual(run.calls, [])
 
 
+class LocalControlTests(unittest.TestCase):
+    """MPRIS-only commands used by the panel before the Web API."""
+
+    def test_commands_go_over_mpris_only(self):
+        client = FakeClient([VINYL_ACTIVE])
+        p, bus, _ = make(client=client)
+        for method in ("Play", "Pause", "PlayPause", "Next", "Previous"):
+            self.assertTrue(p.local_command(method))
+            self.assertEqual(bus.calls[-1][:4], (MPRIS, player.MPRIS_PATH, player.PLAYER_IFACE, method))
+        self.assertEqual(client.calls, [])
+
+    def test_unknown_method_is_refused(self):
+        p, bus, _ = make()
+        with self.assertRaises(ValueError):
+            p.local_command("Quit")
+
+    def test_no_mpris_or_bus_error_returns_false(self):
+        p, _, _ = make(names=(CONTROLS,))
+        self.assertFalse(p.local_command("Pause"))
+        self.assertFalse(p.local_seek(1000))
+        self.assertFalse(p.local_set_volume(30))
+        p, bus, _ = make()
+        bus.fail.add("call")
+        self.assertFalse(p.local_command("Pause"))
+
+    def test_seek_uses_set_position_with_track_id(self):
+        p, bus, _ = make()
+        self.assertTrue(p.local_seek(61_000))
+        name, path, iface, method, sig, args = bus.calls[-1]
+        self.assertEqual((name, iface, method, sig), (MPRIS, player.PLAYER_IFACE, "SetPosition", "ox"))
+        self.assertEqual(args, ("/org/spotify/track/t1", 61_000_000))
+
+    def test_seek_without_track_id_uses_relative_seek(self):
+        props = dict(PROPS, Metadata={"xesam:title": "x"})
+        p, bus, _ = make(props=props)
+        self.assertTrue(p.local_seek(20_000))
+        self.assertEqual(bus.calls[-1][3:], ("Seek", "x", (8_000_000,)))
+
+    def test_set_volume_sets_property(self):
+        p, bus, _ = make()
+        self.assertTrue(p.local_set_volume(35))
+        self.assertEqual(bus.sets[-1], (MPRIS, player.MPRIS_PATH, player.PLAYER_IFACE, "Volume", "d", 0.35))
+        self.assertTrue(p.local_set_volume(140))
+        self.assertEqual(bus.sets[-1][-1], 1.0)
+        bus.fail.add("set_property")
+        self.assertFalse(p.local_set_volume(10))
+
+
 class StartTests(unittest.TestCase):
     def test_start_spotifyd(self):
         run = RunRecorder(0)
@@ -623,6 +671,7 @@ FAKE_SPOTIFYD_XML = """
     <method name="PlayPause"/>
     <method name="Next"/>
     <method name="Previous"/>
+    <method name="SetPosition"><arg name="TrackId" type="o" direction="in"/><arg name="Position" type="x" direction="in"/></method>
     <signal name="Seeked"><arg name="Position" type="x"/></signal>
     <property name="PlaybackStatus" type="s" access="read"/>
     <property name="Metadata" type="a{sv}" access="read"/>
@@ -661,6 +710,7 @@ class GioBusTests(unittest.TestCase):
         )
         cls.address = cls.daemon.stdout.readline().strip()
         cls.service_calls = []
+        cls.service_args = []
         cls.volume = 0.5
         cls.status = "Playing"
         ready = threading.Event()
@@ -695,6 +745,7 @@ class GioBusTests(unittest.TestCase):
 
         def method_call(conn_, sender, path, iface, method, params, invocation):
             cls.service_calls.append(method)
+            cls.service_args.append(params.unpack() if params is not None else ())
             if method == "PlayPause":
                 cls.status = "Paused" if cls.status == "Playing" else "Playing"
                 conn_.emit_signal(None, path, "org.freedesktop.DBus.Properties", "PropertiesChanged",
@@ -707,6 +758,7 @@ class GioBusTests(unittest.TestCase):
                 return GLib.Variant("s", cls.status)
             if prop == "Metadata":
                 return GLib.Variant("a{sv}", {
+                    "mpris:trackid": GLib.Variant("o", "/org/spotify/track/real1"),
                     "xesam:title": GLib.Variant("s", "Real Bus Song"),
                     "xesam:artist": GLib.Variant("as", ["Bus Artist"]),
                     "xesam:album": GLib.Variant("s", "Bus Album"),
@@ -765,6 +817,14 @@ class GioBusTests(unittest.TestCase):
     def test_real_bus_identity_lookup(self):
         p = self.make_player()
         self.assertEqual(p._identity(MPRIS), "Spotifyd Test")
+
+    def test_real_bus_local_seek_and_pause(self):
+        p = self.make_player()
+        self.assertTrue(p.local_seek(5_000))
+        self.assertEqual(self.service_calls[-1], "SetPosition")
+        self.assertEqual(self.service_args[-1], ("/org/spotify/track/real1", 5_000_000))
+        self.assertTrue(p.local_command("PlayPause"))
+        self.assertEqual(self.service_calls[-1], "PlayPause")
 
     def test_real_bus_signals(self):
         GLib = self.GLib

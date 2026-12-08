@@ -54,6 +54,15 @@ Changed: `test_integrated_review.py` — the old test expected a restricted sing
 
 Known flaky panel tests (not changed here; both also seen on `main` 5e8b6a4 or explained by timing): `test_panel_gui.PanelGtkTest.test_cover_request_from_previous_track_is_ignored` (reads the cover before the async cover load ends; failed once in my full runs, passed 6/6 alone) and `test_failed_playback_write_restores_confirmed_state` (a poll's "ok" can hide the error line; failed 1/4 on unchanged `main`, 0/4 on this branch).
 
+## Spotify not answering (field bug, 8 Dec: 502 during an internet drop)
+
+- `api.ServerUnavailable` (an `ApiError`, keeps `.status`) for HTTP 500/502/503/504. Its message: "Spotify is not answering. Try again in a moment." (was "Spotify error 502: Bad gateway").
+- One retry after `SERVER_RETRY_DELAY_S` (1 s) for all GET reads and for pause, resume, next, previous, seek and volume. Never for play (`uris` or context), add_to_queue, transfer, shuffle, repeat or library writes. Note: next/previous are retried as asked; if a 5xx came after Spotify already did the skip, the retry skips a second time.
+- Panel: play/pause, next, previous, seek and volume now go over the local player first (`Player.local_command("Play"|"Pause"|"Next"|"Previous")`, `local_seek(ms)` = MPRIS `SetPosition` with the track ID, else relative `Seek`; `local_set_volume(pct)` = MPRIS `Volume`). Rule: the displayed device is active and its name is `settings.device_name`, and an MPRIS player is present. If not, or MPRIS fails, the old Web API path runs on the displayed device (same device targeting as before). Shuffle, repeat, play, queue and transfer still use the Web API.
+- After a local command the panel keeps its optimistic state; the next Web API poll may lag or fail while Spotify is down.
+- Limit: with `mpris_bus_prefix = "auto"`, if spotifyd's MPRIS name is gone but the official Spotify app runs, the local command goes to the official app. Not checked on a real desktop.
+- `FakePlayer.local_mpris` (default False, so `VINYL_BAR_FAKE=1` still drives FakeSpotify) turns the local commands on in tests.
+
 ## Not verified against real Spotify
 
 - The fallback against a real stock spotifyd (only the measured 403 body and the measured context play behaviour are used, through mocks/fakes).
@@ -62,3 +71,4 @@ Known flaky panel tests (not changed here; both also seen on `main` 5e8b6a4 or e
 - `systemctl --user show` output on the owner's host.
 - `vinyl-bar doctor` was run here in the sandbox only (not logged in, no Waybar, no spotifyd); `--test-playback` only against the fake.
 - `INTERFACE.md` was not updated (coordinator-owned); the new API above should go there.
+- The local-first path against real spotifyd during a real outage (tested with a fake player and a private D-Bus service that implements `SetPosition`/`PlayPause`). spotifyd's `SetPosition` support is assumed from MPRIS; if it refuses, the panel falls back to the Web API.
