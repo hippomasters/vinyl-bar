@@ -46,6 +46,7 @@ class FakeBus:
         self.fail = set()
         self.subs = {}
         self._next = 1
+        self.identities = {}
 
     def _check(self, what):
         if what in self.fail:
@@ -66,6 +67,8 @@ class FakeBus:
     def get_all(self, name, path, iface):
         self._check("get_all")
         self.calls.append((name, path, "org.freedesktop.DBus.Properties", "GetAll", "s", (iface,)))
+        if iface == "org.mpris.MediaPlayer2" and name in self.identities:
+            return {"Identity": self.identities[name]}
         return dict(self.props)
 
     def set_property(self, name, path, iface, prop, signature, value):
@@ -418,6 +421,179 @@ class SubscribeTests(unittest.TestCase):
                      "NameOwnerChanged", (MPRIS, "", ":1.7"))
 
 
+OFFICIAL = "org.mpris.MediaPlayer2.spotify"
+FIREFOX = "org.mpris.MediaPlayer2.firefox.instance_1_2"
+OTHER_APP = "org.mpris.MediaPlayer2.chromium.instance77"
+
+
+class SystemctlShow:
+    """Answers `systemctl --user show -p LoadState --value spotifyd.service`."""
+
+    def __init__(self, load_state="loaded", exc=None):
+        self.load_state = load_state
+        self.exc = exc
+        self.calls = []
+
+    def __call__(self, cmd, **kw):
+        self.calls.append(cmd)
+        if self.exc:
+            raise self.exc
+        if "show" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, self.load_state + "\n", "")
+        return completed(3)
+
+
+class AnyPlayerTests(unittest.TestCase):
+    def test_auto_prefers_spotifyd_over_official_client(self):
+        p, _, _ = make(names=(OFFICIAL, MPRIS, CONTROLS))
+        self.assertEqual(p.mpris_name(), MPRIS)
+
+    def test_auto_finds_official_client(self):
+        for name in (OFFICIAL, OFFICIAL + ".instance123"):
+            with self.subTest(name=name):
+                p, _, run = make(names=(FIREFOX, name))
+                self.assertEqual(p.mpris_name(), name)
+                self.assertTrue(p.spotifyd_running())
+                self.assertTrue(p.player_running())
+                self.assertEqual(run.calls, [])
+
+    def test_auto_finds_player_by_identity(self):
+        p, bus, _ = make(names=(FIREFOX, OTHER_APP))
+        bus.identities = {FIREFOX: "Mozilla Firefox", OTHER_APP: "Spotify (web player)"}
+        self.assertEqual(p.mpris_name(), OTHER_APP)
+        self.assertTrue(p.spotifyd_running())
+
+    def test_identity_is_looked_up_once_per_name(self):
+        p, bus, _ = make(names=(FIREFOX,))
+        bus.identities = {FIREFOX: "Mozilla Firefox"}
+        for _ in range(3):
+            self.assertIsNone(p.mpris_name())
+        lookups = [c for c in bus.calls if c[3] == "GetAll" and c[5] == ("org.mpris.MediaPlayer2",)]
+        self.assertEqual(len(lookups), 1)
+
+    def test_identity_lookup_failure_is_not_a_match(self):
+        p, bus, _ = make(names=(FIREFOX,))
+        bus.fail.add("get_all")
+        self.assertIsNone(p.mpris_name())
+
+    def test_identity_state_and_commands_go_to_that_player(self):
+        p, bus, _ = make(names=(OTHER_APP,))
+        bus.identities = {OTHER_APP: "spotify"}
+        self.assertEqual(p.state().title, "Song One")
+        p.next()
+        self.assertEqual(bus.calls[-1][:4], (OTHER_APP, player.MPRIS_PATH, player.PLAYER_IFACE, "Next"))
+
+    def test_explicit_prefix_only_uses_that_player(self):
+        s = Settings(mpris_bus_prefix="org.mpris.MediaPlayer2.ncspot")
+        p, _, run = make(names=(MPRIS, CONTROLS, OFFICIAL, "org.mpris.MediaPlayer2.ncspot.instance9"),
+                         settings=s)
+        self.assertEqual(p.mpris_name(), "org.mpris.MediaPlayer2.ncspot.instance9")
+        p, _, run = make(names=(MPRIS, CONTROLS, OFFICIAL), settings=s, run=RunRecorder(0))
+        self.assertIsNone(p.mpris_name())
+        self.assertFalse(p.spotifyd_running())
+        self.assertEqual(run.calls, [])  # not spotifyd: systemd is not asked
+
+    def test_explicit_prefix_does_not_match_longer_names(self):
+        s = Settings(mpris_bus_prefix=OFFICIAL)
+        p, _, _ = make(names=(MPRIS,), settings=s)
+        self.assertIsNone(p.mpris_name())
+
+    def test_explicit_spotifyd_prefix_keeps_old_behaviour(self):
+        s = Settings(mpris_bus_prefix="org.mpris.MediaPlayer2.spotifyd")
+        p, _, run = make(names=(OFFICIAL, CONTROLS), settings=s, run=RunRecorder(3))
+        self.assertIsNone(p.mpris_name())
+        self.assertTrue(p.spotifyd_running())
+        p, _, run = make(names=(), settings=s, run=RunRecorder(0))
+        self.assertTrue(p.spotifyd_running())
+
+    def test_invalid_prefix_falls_back_to_auto(self):
+        p, _, _ = make(names=(OFFICIAL,), settings=Settings(mpris_bus_prefix="nonsense"))
+        self.assertEqual(p.mpris_name(), OFFICIAL)
+
+    def test_settings_without_new_field_use_auto(self):
+        class Old:
+            device_name = "Vinyl"
+
+        p, _, _ = make(names=(OFFICIAL,), settings=Old())
+        self.assertEqual(p.mpris_name(), OFFICIAL)
+
+    def test_name_owner_changed_for_other_spotify_players(self):
+        p, bus, _ = make(names=(FIREFOX,))
+        bus.identities = {FIREFOX: "Mozilla Firefox"}
+        p.mpris_name()  # learns that Firefox is not Spotify
+        got = []
+        p.subscribe(got.append)
+
+        def owner(name, old, new):
+            bus.emit("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                     "NameOwnerChanged", (name, old, new))
+
+        owner(OFFICIAL, "", ":1.20")
+        self.assertEqual(len(got), 1)
+        owner(FIREFOX, ":1.3", "")  # known non-Spotify player
+        self.assertEqual(len(got), 1)
+        owner(OTHER_APP, "", ":1.21")  # unknown new player: check it
+        self.assertEqual(len(got), 2)
+        owner("org.other", "", ":1.22")
+        self.assertEqual(len(got), 2)
+
+    def test_name_owner_changed_with_explicit_prefix(self):
+        s = Settings(mpris_bus_prefix="org.mpris.MediaPlayer2.ncspot")
+        p, bus, _ = make(names=(), settings=s)
+        got = []
+        p.subscribe(got.append)
+        for name in ("org.mpris.MediaPlayer2.ncspot.instance2", OTHER_APP, MPRIS):
+            bus.emit("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                     "NameOwnerChanged", (name, "", ":1.30"))
+        self.assertEqual(len(got), 1)
+
+
+class CanStartTests(unittest.TestCase):
+    def test_spotifyd_unit_present(self):
+        run = SystemctlShow("loaded")
+        p, _, _ = make(names=(), run=run)
+        self.assertTrue(p.can_start_player())
+        self.assertEqual(run.calls[0], ["systemctl", "--user", "show", "--property=LoadState",
+                                        "--value", "spotifyd.service"])
+
+    def test_unit_missing_or_masked(self):
+        for state in ("not-found", "masked", ""):
+            with self.subTest(state=state):
+                p, _, _ = make(names=(), run=SystemctlShow(state))
+                self.assertFalse(p.can_start_player())
+
+    def test_systemctl_missing(self):
+        for exc in (FileNotFoundError(), subprocess.TimeoutExpired("systemctl", 5)):
+            p, _, _ = make(names=(), run=SystemctlShow(exc=exc))
+            self.assertFalse(p.can_start_player())
+
+    def test_other_configured_player_never_offers_start(self):
+        run = SystemctlShow("loaded")
+        p, _, _ = make(names=(), run=run, settings=Settings(mpris_bus_prefix=OFFICIAL))
+        self.assertFalse(p.can_start_player())
+        self.assertEqual(run.calls, [])
+
+    def test_result_is_cached_briefly(self):
+        now = [100.0]
+        run = SystemctlShow("loaded")
+        p, _, _ = make(names=(), run=run)
+        p._clock = lambda: now[0]
+        p.can_start_player()
+        p.can_start_player()
+        self.assertEqual(len(run.calls), 1)
+        now[0] += 31
+        p.can_start_player()
+        self.assertEqual(len(run.calls), 2)
+
+    def test_start_refused_when_it_cannot_start(self):
+        run = SystemctlShow("loaded")
+        p, _, _ = make(names=(), run=run, settings=Settings(mpris_bus_prefix=OFFICIAL))
+        with self.assertRaises(errors.PlayerNotRunning) as cm:
+            p.start_spotifyd()
+        self.assertEqual(cm.exception.user_message, "Start your Spotify player")
+        self.assertEqual(run.calls, [])
+
+
 class StartTests(unittest.TestCase):
     def test_start_spotifyd(self):
         run = RunRecorder(0)
@@ -440,6 +616,9 @@ class StartTests(unittest.TestCase):
 
 FAKE_SPOTIFYD_XML = """
 <node>
+  <interface name="org.mpris.MediaPlayer2">
+    <property name="Identity" type="s" access="read"/>
+  </interface>
   <interface name="org.mpris.MediaPlayer2.Player">
     <method name="PlayPause"/>
     <method name="Next"/>
@@ -512,7 +691,7 @@ class GioBusTests(unittest.TestCase):
         )
         cls.service_conn = conn
         cls.service_ctx = ctx
-        info = Gio.DBusNodeInfo.new_for_xml(FAKE_SPOTIFYD_XML).interfaces[0]
+        root_info, info = Gio.DBusNodeInfo.new_for_xml(FAKE_SPOTIFYD_XML).interfaces
 
         def method_call(conn_, sender, path, iface, method, params, invocation):
             cls.service_calls.append(method)
@@ -549,6 +728,8 @@ class GioBusTests(unittest.TestCase):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
             conn.register_object("/org/mpris/MediaPlayer2", info, method_call, get_prop, set_prop)
+            conn.register_object("/org/mpris/MediaPlayer2", root_info, None,
+                                 lambda *_a: GLib.Variant("s", "Spotifyd Test"), None)
 
         def own(name):
             conn.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
@@ -580,6 +761,10 @@ class GioBusTests(unittest.TestCase):
         before = p.state().volume
         p.volume_step(5)
         self.assertAlmostEqual(p.state().volume, min(1.0, round(before + 0.05, 2)))
+
+    def test_real_bus_identity_lookup(self):
+        p = self.make_player()
+        self.assertEqual(p._identity(MPRIS), "Spotifyd Test")
 
     def test_real_bus_signals(self):
         GLib = self.GLib

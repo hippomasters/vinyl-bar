@@ -1,14 +1,19 @@
-"""Local player layer: spotifyd over D-Bus (GDBus via Gio).
+"""Local player layer: any Spotify player over D-Bus (GDBus via Gio).
+
+Which player: settings.mpris_bus_prefix. "auto" (default) picks, in order,
+spotifyd (`org.mpris.MediaPlayer2.spotifyd*`), the official Spotify app
+(`org.mpris.MediaPlayer2.spotify*`), then any MPRIS player whose Identity
+contains "Spotify". Any other value is a bus name prefix to use alone.
 
 spotifyd 0.4.2 facts this relies on:
 - While connected to Spotify it owns `rs.spotifyd.instance<PID>`.
 - Only while it is the ACTIVE Spotify device does it also own the MPRIS
   name `org.mpris.MediaPlayer2.spotifyd.instance<PID>`.
 
-So: no spotifyd names (and systemd says inactive) = "Off"; only the
-rs.spotifyd name = idle ("Stopped"); MPRIS name = full state over MPRIS.
-Commands use MPRIS when present and otherwise fall back to the Spotify Web
-API on the device named settings.device_name.
+So: no player names (and, for spotifyd, systemd says inactive) = "Off";
+only the rs.spotifyd name = idle ("Stopped"); MPRIS name = full state over
+MPRIS. Commands use MPRIS when present and otherwise fall back to the
+Spotify Web API on the device named settings.device_name.
 
 One-shot calls (state, commands) are synchronous and need no main loop.
 subscribe() needs a running GLib main loop on the default main context.
@@ -18,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import time
 from typing import Any, Callable
 
 from vinyl_bar import errors
@@ -25,15 +31,19 @@ from vinyl_bar.models import LocalState
 
 log = logging.getLogger(__name__)
 
+MPRIS_BASE = "org.mpris.MediaPlayer2."
 MPRIS_PREFIX = "org.mpris.MediaPlayer2.spotifyd"
+OFFICIAL_PREFIX = "org.mpris.MediaPlayer2.spotify"
 CONTROLS_PREFIX = "rs.spotifyd.instance"
 MPRIS_PATH = "/org/mpris/MediaPlayer2"
+ROOT_IFACE = "org.mpris.MediaPlayer2"
 PLAYER_IFACE = "org.mpris.MediaPlayer2.Player"
 PROPS_IFACE = "org.freedesktop.DBus.Properties"
 DBUS_NAME = "org.freedesktop.DBus"
 DBUS_PATH = "/org/freedesktop/DBus"
 CALL_TIMEOUT_MS = 2000
 SYSTEMCTL_TIMEOUT_S = 20
+CAN_START_CACHE_S = 30.0
 
 
 class BusError(Exception):
@@ -130,8 +140,12 @@ class GioBus:
             self._conn.signal_unsubscribe(sid)
 
 
+def _has_prefix(name: str, prefix: str) -> bool:
+    return name == prefix or name.startswith(prefix + ".")
+
+
 def _is_mpris_name(name: str) -> bool:
-    return name == MPRIS_PREFIX or name.startswith(MPRIS_PREFIX + ".")
+    return _has_prefix(name, MPRIS_PREFIX)
 
 
 def _is_spotifyd_name(name: str) -> bool:
@@ -167,13 +181,18 @@ def _state_from_props(props: dict) -> LocalState:
 
 
 class Player:
-    """spotifyd control. Inject `bus`, `client`, `settings` and `run` in tests."""
+    """Local Spotify player control. Inject `bus`, `client`, `settings` and
+    `run` in tests."""
 
     def __init__(self, bus=None, client=None, settings=None, run=subprocess.run):
         self._bus = bus if bus is not None else GioBus()
         self._client = client
         self._settings = settings
         self._run = run
+        self._clock = time.monotonic
+        self._identities: dict[str, str] = {}  # MPRIS bus name -> Identity
+        self._last_name: str | None = None
+        self._can_start: tuple[float, bool] | None = None
 
     # -- helpers -------------------------------------------------------
 
@@ -207,16 +226,84 @@ class Player:
             return False
         return res.returncode == 0
 
+    def _prefix(self) -> str:
+        """The configured bus name prefix, or "auto"."""
+        from vinyl_bar.settings import valid_mpris_prefix
+
+        value = getattr(self.settings, "mpris_bus_prefix", "auto")
+        return value if valid_mpris_prefix(value) else "auto"
+
+    def uses_spotifyd(self) -> bool:
+        """True when the configured player is (or may be) spotifyd."""
+        prefix = self._prefix()
+        return prefix == "auto" or _has_prefix(prefix, MPRIS_PREFIX)
+
+    def _identity(self, name: str) -> str:
+        """MPRIS Identity of a bus name ("" if unknown). Cached per name."""
+        if name not in self._identities:
+            try:
+                value = self._bus.get_all(name, MPRIS_PATH, ROOT_IFACE).get("Identity")
+            except BusError:
+                return ""  # do not cache: the player may still be starting
+            self._identities[name] = value if isinstance(value, str) else ""
+        return self._identities[name]
+
+    def _pick(self, names: list[str]) -> str | None:
+        prefix = self._prefix()
+        if prefix != "auto":
+            found = sorted(n for n in names if _has_prefix(n, prefix))
+            return found[0] if found else None
+        for p in (MPRIS_PREFIX, OFFICIAL_PREFIX):
+            found = sorted(n for n in names if _has_prefix(n, p))
+            if found:
+                return found[0]
+        live = set(names)
+        for gone in [n for n in self._identities if n not in live]:
+            del self._identities[gone]
+        for n in sorted(names):
+            if n.startswith(MPRIS_BASE) and "spotify" in self._identity(n).casefold():
+                return n
+        return None
+
     # -- detection -----------------------------------------------------
 
     def spotifyd_running(self) -> bool:
-        if any(_is_spotifyd_name(n) for n in self._names()):
+        """True when the configured Spotify player is running.
+
+        (Named for spotifyd for compatibility; works for any player.)
+        """
+        names = self._names()
+        if self.uses_spotifyd() and any(_is_spotifyd_name(n) for n in names):
             return True
-        return self._systemd_active()
+        if self._pick(names) is not None:
+            return True
+        return self.uses_spotifyd() and self._systemd_active()
+
+    player_running = spotifyd_running
 
     def mpris_name(self) -> str | None:
-        names = sorted(n for n in self._names() if _is_mpris_name(n))
-        return names[0] if names else None
+        name = self._pick(self._names())
+        if name:
+            self._last_name = name
+        return name
+
+    def can_start_player(self) -> bool:
+        """True if `systemctl --user start spotifyd` can start the player:
+        the configured player is spotifyd and a spotifyd user unit exists."""
+        if not self.uses_spotifyd():
+            return False
+        now = self._clock()
+        if self._can_start is not None and now - self._can_start[0] < CAN_START_CACHE_S:
+            return self._can_start[1]
+        try:
+            res = self._run(["systemctl", "--user", "show", "--property=LoadState",
+                             "--value", "spotifyd.service"],
+                            capture_output=True, text=True, timeout=5)
+            ok = res.returncode == 0 and (res.stdout or "").strip() == "loaded"
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        self._can_start = (now, ok)
+        return ok
 
     def state(self) -> LocalState:
         name = self.mpris_name()
@@ -295,10 +382,10 @@ class Player:
     # -- events --------------------------------------------------------
 
     def subscribe(self, callback: Callable[[LocalState], None]) -> Callable[[], None]:
-        """Call `callback(state)` when spotifyd appears, goes or changes.
+        """Call `callback(state)` when the Spotify player appears, goes or changes.
 
-        Listens to NameOwnerChanged for spotifyd names, and MPRIS
-        PropertiesChanged / Seeked from spotifyd. Callbacks run from the
+        Listens to NameOwnerChanged for player names, and MPRIS
+        PropertiesChanged / Seeked from the chosen player. Callbacks run from the
         GLib main loop of the default main context, so one must be running.
         Returns a function that removes the subscriptions.
         """
@@ -314,8 +401,20 @@ class Player:
             name = self.mpris_name()
             return bool(name) and bus.get_name_owner(name) == sender
 
+        def relevant(name: str) -> bool:
+            prefix = self._prefix()
+            if prefix != "auto":
+                return _has_prefix(name, prefix) or (
+                    _has_prefix(prefix, MPRIS_PREFIX) and name.startswith(CONTROLS_PREFIX))
+            if _is_spotifyd_name(name) or _has_prefix(name, OFFICIAL_PREFIX) or name == self._last_name:
+                return True
+            if not name.startswith(MPRIS_BASE):
+                return False
+            known = self._identities.get(name)
+            return known is None or "spotify" in known.casefold()
+
         def on_owner(_sender, _path, _iface, _member, args):
-            if args and _is_spotifyd_name(args[0]):
+            if args and isinstance(args[0], str) and relevant(args[0]):
                 emit()
 
         def on_props(sender, _path, _iface, _member, args):
@@ -349,6 +448,8 @@ class Player:
 
     def start_spotifyd(self) -> None:
         """Run `systemctl --user start spotifyd`."""
+        if not self.uses_spotifyd():
+            raise errors.PlayerNotRunning("Start your Spotify player")
         try:
             res = self._run(["systemctl", "--user", "start", "spotifyd"],
                             capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT_S)
