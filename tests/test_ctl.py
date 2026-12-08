@@ -154,6 +154,34 @@ class RunTest(TempRuntime):
                            settings_loader=lambda: Settings(swipe_reverse=reverse))
         return code, err.getvalue()
 
+    def test_direct_state_temp_symlink_cannot_overwrite_another_file(self):
+        victim = self.dir / "victim"
+        victim.write_text("keep")
+        (self.dir / "vinyl-bar-ctl.tmp").symlink_to(victim)
+        p = FakePlayer(PLAYING)
+        code, err = self.run_ctl(["next"], player=p)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(victim.read_text(), "keep")
+        self.assertEqual((self.dir / "vinyl-bar-ctl.json").stat().st_mode & 0o777, 0o600)
+
+    def test_direct_refuses_symlink_lock_before_player_action(self):
+        victim = self.dir / "victim"
+        victim.write_text("keep")
+        (self.dir / "vinyl-bar-ctl.lock").symlink_to(victim)
+        p = FakePlayer(PLAYING)
+        code, err = self.run_ctl(["next"], player=p)
+        self.assertEqual(code, 1)
+        self.assertIn("vinyl-bar:", err)
+        self.assertEqual(p.calls, [])
+
+    def test_direct_refuses_shared_runtime_directory(self):
+        self.dir.chmod(0o777)
+        p = FakePlayer(PLAYING)
+        code, err = self.run_ctl(["next"], player=p)
+        self.assertEqual(code, 1)
+        self.assertEqual(p.calls, [])
+        self.assertEqual(self.dir.stat().st_mode & 0o777, 0o777)
+
     def test_usage_errors(self):
         self.assertEqual(self.run_ctl([])[0], 2)
         code, err = self.run_ctl(["bogus"])

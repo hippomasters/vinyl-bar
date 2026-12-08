@@ -139,10 +139,12 @@ def run_direct(cmd: str, player_factory: Callable | None = None,
     """Do cmd without the helper, under a file lock with the same debounce."""
     import fcntl  # slow path only
     import json
+    import tempfile
+    from vinyl_bar.private_fs import check_runtime_dir, open_private_file
 
     lock_path, state_path = _state_files()
-    lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    check_runtime_dir(lock_path.parent)
+    fd = open_private_file(lock_path, os.O_RDWR | os.O_CREAT)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -164,9 +166,16 @@ def run_direct(cmd: str, player_factory: Callable | None = None,
             print(f"vinyl-bar: {getattr(exc, 'user_message', None) or exc}", file=sys.stderr)
             return 1
         debouncer.commit(cmd, now)
-        tmp = state_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(debouncer.to_dict()), encoding="utf-8")
-        os.replace(tmp, state_path)
+        tmp_fd, tmp = tempfile.mkstemp(prefix=".vinyl-bar-ctl-", dir=state_path.parent)
+        try:
+            with os.fdopen(tmp_fd, "w", encoding="utf-8") as stream:
+                json.dump(debouncer.to_dict(), stream)
+            os.replace(tmp, state_path)
+        finally:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
         return 0
     finally:
         os.close(fd)
@@ -181,7 +190,11 @@ def run(argv: list[str], player_factory: Callable | None = None,
     cmd = argv[0]
     if send(cmd):
         return 0
-    return run_direct(cmd, player_factory, clock, settings_loader)
+    try:
+        return run_direct(cmd, player_factory, clock, settings_loader)
+    except OSError:
+        print("vinyl-bar: Cannot use private control files in the runtime directory", file=sys.stderr)
+        return 1
 
 
 main = run
