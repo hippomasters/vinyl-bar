@@ -1,0 +1,362 @@
+"""Playback state and actions. Runs on the GTK main thread; every Spotify
+call goes through Tasks (worker threads)."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import replace
+
+from gi.repository import GLib
+
+from vinyl_bar import errors
+from vinyl_bar.panel import logic
+
+POLL_MS = 1500
+TICK_MS = 250
+VOLUME_DEBOUNCE_MS = 150
+REFRESH_AFTER_ACTION_MS = 450
+
+
+class Controller:
+    def __init__(self, client, player, settings, tasks):
+        self.client = client
+        self.player = player
+        self.settings = settings
+        self.tasks = tasks
+        self.state = None  # PlaybackState | None
+        self.fetched_at = time.monotonic()
+        self.liked: bool | None = None
+        self.mode = "loading"  # loading | normal | off | login
+        self._listeners: dict[str, list] = {}
+        self._track_uri = None
+        self._poll_id = None
+        self._tick_id = None
+        self._vol_id = None
+        self._vol_pending = None
+        self._hold_until = 0.0  # ignore polled state briefly after an action
+        self._paused_until = 0.0  # rate limit back-off
+        self._unsub = None
+
+    # ---- events ------------------------------------------------------------
+    def on(self, event: str, cb) -> None:
+        self._listeners.setdefault(event, []).append(cb)
+
+    def emit(self, event: str, *args) -> None:
+        for cb in list(self._listeners.get(event, [])):
+            cb(*args)
+
+    # ---- polling -----------------------------------------------------------
+    def start(self) -> None:
+        self.poll()
+        self._poll_id = GLib.timeout_add(POLL_MS, self._poll_timer)
+        self._tick_id = GLib.timeout_add(TICK_MS, self._tick)
+        try:
+            self._unsub = self.player.subscribe(lambda *_: GLib.idle_add(self._poll_once))
+        except Exception:  # noqa: BLE001 - signals are a bonus, polling still works
+            self._unsub = None
+
+    def stop(self) -> None:
+        for sid in (self._poll_id, self._tick_id, self._vol_id):
+            if sid:
+                GLib.source_remove(sid)
+        self._poll_id = self._tick_id = self._vol_id = None
+        if callable(self._unsub):
+            try:
+                self._unsub()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _poll_timer(self):
+        self.poll()
+        return GLib.SOURCE_CONTINUE
+
+    def _poll_once(self):
+        self.poll()
+        return GLib.SOURCE_REMOVE
+
+    def _tick(self):
+        if self.state is not None and self.state.is_playing:
+            self.emit("progress", self.progress())
+        return GLib.SOURCE_CONTINUE
+
+    def poll(self) -> None:
+        if time.monotonic() < self._paused_until or self.mode == "login":
+            return
+
+        def fetch():
+            running = self.player.spotifyd_running()
+            return running, self.client.playback_state(), time.monotonic()
+
+        self.tasks.run(fetch, done=self._apply, fail=self._poll_failed, key="poll")
+
+    def refresh_soon(self, ms: int = REFRESH_AFTER_ACTION_MS) -> None:
+        GLib.timeout_add(ms, self._poll_once)
+
+    def _apply(self, result) -> None:
+        running, st, at = result
+        on_other_device = (st is not None and st.device is not None
+                           and st.device.name != self.settings.device_name and st.is_playing)
+        mode = "normal" if running or on_other_device else "off"
+        if mode == "off":
+            st = None
+        if time.monotonic() < self._hold_until and mode == self.mode:
+            return  # a fresh optimistic change is still on its way to Spotify
+        self.emit("ok")
+        self._set_mode(mode)
+        self._set_state(st, at)
+
+    def _poll_failed(self, e) -> None:
+        self.handle_error(e, from_poll=True)
+
+    def _set_mode(self, mode: str) -> None:
+        if mode != self.mode:
+            self.mode = mode
+            self.emit("mode", mode)
+
+    def _set_state(self, st, at: float | None = None) -> None:
+        self.state = st
+        self.fetched_at = at if at is not None else time.monotonic()
+        uri = st.track.uri if st and st.track else None
+        self.emit("state", st)
+        if uri != self._track_uri:
+            self._track_uri = uri
+            self.liked = None
+            self.emit("track", st.track if st else None)
+            if uri:
+                self._check_liked(uri)
+
+    def _check_liked(self, uri: str) -> None:
+        def done(res):
+            if self._track_uri == uri:
+                self.liked = bool(res and res[0])
+                self.emit("like", self.liked)
+
+        self.tasks.run(self.client.library_contains, [uri], done=done,
+                       fail=lambda e: self.handle_error(e), key="liked")
+
+    def progress(self) -> int:
+        if self.state is None:
+            return 0
+        return logic.progress_now(self.state, self.fetched_at, time.monotonic())
+
+    # ---- errors ------------------------------------------------------------
+    def handle_error(self, e: Exception, from_poll: bool = False) -> None:
+        kind = logic.error_kind(e)
+        if kind == "login":
+            self._set_mode("login")
+            return
+        if kind == "player-off":
+            self._set_mode("off")
+            self._set_state(None)
+            return
+        if isinstance(e, errors.RateLimited):
+            self._paused_until = time.monotonic() + max(1, e.retry_after)
+        if self.mode == "loading":
+            self._set_mode("normal")
+        self.emit("error", e)
+
+    # ---- optimistic helpers ------------------------------------------------
+    def _optimistic(self, **changes) -> None:
+        if self.state is None:
+            return
+        if "progress_ms" not in changes:
+            changes["progress_ms"] = self.progress()
+        self._hold_until = time.monotonic() + 1.2
+        self._set_state(replace(self.state, **changes))
+
+    def _act(self, fn, *args, refresh: bool = True, revert=None, done=None, **kwargs) -> None:
+        def ok(res):
+            if done:
+                done(res)
+            if refresh:
+                self.refresh_soon()
+
+        def fail(e):
+            self._hold_until = 0.0
+            if revert:
+                revert()
+            self.handle_error(e)
+            self.refresh_soon(50)
+
+        self.tasks.run(fn, *args, done=ok, fail=fail, **kwargs)
+
+    # ---- actions -----------------------------------------------------------
+    def play_pause(self) -> None:
+        st = self.state
+        if self.mode != "normal":
+            return
+        if st is None or st.track is None:
+            self._act(self._start_on_vinyl)
+            return
+        if st.is_playing:
+            self._optimistic(is_playing=False)
+            self._act(self.client.pause)
+        else:
+            self._optimistic(is_playing=True)
+            self._act(self.client.resume)
+
+    def _start_on_vinyl(self):
+        dev = self.client.ensure_vinyl_device(self.settings)
+        self.client.play(device_id=dev.id)
+
+    def next(self) -> None:
+        if self.mode == "normal":
+            self._act(self.client.next, refresh=True)
+            self.refresh_soon(900)
+
+    def previous(self) -> None:
+        if self.mode == "normal":
+            self._act(self.client.previous)
+            self.refresh_soon(900)
+
+    def seek(self, ms: int) -> None:
+        st = self.state
+        if st is None or st.track is None:
+            return
+        ms = max(0, min(int(ms), st.track.duration_ms))
+        self._optimistic(progress_ms=ms)
+        self.fetched_at = time.monotonic()
+        self._act(self.client.seek, ms)
+
+    def seek_by(self, delta_ms: int) -> None:
+        st = self.state
+        if st is None or st.track is None:
+            return
+        self.seek(logic.seek_by(self.progress(), st.track.duration_ms, delta_ms))
+
+    def toggle_shuffle(self) -> None:
+        st = self.state
+        if st is None:
+            return
+        new = not st.shuffle
+        self._optimistic(shuffle=new)
+        self._act(self.client.set_shuffle, new)
+
+    def cycle_repeat(self) -> None:
+        st = self.state
+        if st is None:
+            return
+        new = logic.next_repeat(st.repeat)
+        self._optimistic(repeat=new)
+        self._act(self.client.set_repeat, new)
+
+    def toggle_like(self) -> None:
+        st = self.state
+        if st is None or st.track is None or self.liked is None:
+            return
+        self.set_liked(st.track.uri, not self.liked)
+
+    def set_liked(self, uri: str, liked: bool, done=None) -> None:
+        current = self._track_uri == uri
+        old = self.liked
+        if current:
+            self.liked = liked
+            self.emit("like", liked)
+
+        def revert():
+            if current and self._track_uri == uri:
+                self.liked = old
+                self.emit("like", old)
+
+        fn = self.client.library_save if liked else self.client.library_remove
+        self._act(fn, [uri], refresh=False, revert=revert, done=lambda _r: done and done(liked))
+        self.emit("library-changed", "liked")
+
+    def set_volume(self, pct: int) -> None:
+        st = self.state
+        pct = max(0, min(100, int(pct)))
+        if st is not None and st.device is not None:
+            self._optimistic(device=replace(st.device, volume_percent=pct))
+        self._vol_pending = pct
+        if self._vol_id is None:
+            self._vol_id = GLib.timeout_add(VOLUME_DEBOUNCE_MS, self._send_volume)
+
+    def _send_volume(self):
+        self._vol_id = None
+        pct, self._vol_pending = self._vol_pending, None
+        if pct is not None:
+            self._act(self.client.set_volume, pct, refresh=False, key="volume")
+        return GLib.SOURCE_REMOVE
+
+    def volume(self) -> int | None:
+        st = self.state
+        if st is None or st.device is None:
+            return None
+        return st.device.volume_percent
+
+    def step_volume(self, direction: int) -> None:
+        v = self.volume()
+        if v is not None:
+            self.set_volume(logic.step_volume(v, direction))
+
+    def transfer(self, device) -> None:
+        playing = bool(self.state and self.state.is_playing)
+        if self.state is not None:
+            self._optimistic(device=replace(device, is_active=True))
+        self._act(self.client.transfer, device.id, playing)
+        self.refresh_soon(1200)
+
+    def _play(self, **kwargs) -> None:
+        def run():
+            try:
+                self.client.play(**kwargs)
+            except errors.DeviceNotFound:
+                dev = self.client.ensure_vinyl_device(self.settings)
+                self.client.play(device_id=dev.id, **kwargs)
+
+        self._act(run)
+        self.refresh_soon(1000)
+
+    def play_context(self, context_uri: str, offset_uri: str | None = None) -> None:
+        if offset_uri:
+            self._play(context_uri=context_uri, offset_uri=offset_uri)
+        else:
+            self._play(context_uri=context_uri, offset_position=0)
+
+    def play_uris(self, uris: list[str], offset_uri: str | None = None) -> None:
+        if offset_uri:
+            self._play(uris=list(uris), offset_uri=offset_uri)
+        else:
+            self._play(uris=list(uris))
+
+    def add_to_queue(self, uri: str, message: str = "Added to queue") -> None:
+        self._act(self.client.add_to_queue, uri, refresh=False,
+                  done=lambda _r: (self.emit("info", message), self.emit("queue-changed")))
+
+    def jump_in_queue(self, queue: list, index: int) -> None:
+        st = self.state
+        plan = logic.plan_queue_jump(queue, index, st.context_uri if st else None)
+        if plan[0] == "skip":
+            n = plan[1]
+
+            def skip():
+                for _ in range(n):
+                    self.client.next()
+
+            self._act(skip)
+            self.refresh_soon(1000)
+        elif plan[0] == "context":
+            self.play_context(plan[1], plan[2])
+        else:
+            self.play_uris(plan[1])
+
+    def start_player(self) -> None:
+        def run():
+            self.player.start_spotifyd()
+            for _ in range(40):  # wait up to 10 s for spotifyd to appear
+                if self.player.spotifyd_running():
+                    return True
+                time.sleep(0.25)
+            return False
+
+        def done(ok):
+            self.emit("player-started", ok)
+            if ok:
+                self._set_mode("normal")
+                self.poll()
+                self.refresh_soon(1500)
+            else:
+                self.emit("error", errors.PlayerNotRunning("spotifyd did not start"))
+
+        self.tasks.run(run, done=done, fail=lambda e: (self.emit("player-started", False),
+                                                        self.emit("error", e)))

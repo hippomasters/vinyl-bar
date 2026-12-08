@@ -1,0 +1,394 @@
+/* Vinyl Bar panel: minimal dark glass (mock-ups B).
+   Blur comes from a Hyprland layer rule for namespace "vinyl-bar". */
+
+window.vinyl,
+window.vinyl-catcher {
+  background: none;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.vinyl {
+  font-family: "Stack Sans Text", sans-serif;
+  font-size: 13px;
+  color: #f0e8d8;
+}
+
+/* ---------- panel material ---------- */
+.vinyl .panel {
+  background-color: rgba(20, 20, 25, 0.70);
+  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0) 45%);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 20px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.vinyl .hairline {
+  background-color: rgba(255, 255, 255, 0.08);
+  min-height: 1px;
+  margin: 12px 18px 0 18px;
+}
+
+/* ---------- reset widgets that libadwaita styles ---------- */
+/* Our provider has a higher priority than the theme, so plain `button`
+   here also beats the theme's :hover/:checked rules. */
+.vinyl button {
+  background: none;
+  border: none;
+  box-shadow: none;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  color: inherit;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+}
+
+.vinyl label { color: inherit; }
+.vinyl *:focus-visible { outline: 1px solid rgba(240, 232, 216, 0.35); outline-offset: -1px; }
+
+/* ---------- type ---------- */
+.vinyl .icon {
+  font-family: "Symbols Nerd Font", "Symbols Nerd Font Mono";
+  font-weight: 400;
+}
+.vinyl .mono {
+  font-family: "JetBrainsMono Nerd Font", "JetBrainsMono NF", monospace;
+  font-size: 11px;
+  font-feature-settings: "tnum";
+}
+.vinyl .ink2 { color: rgba(240, 232, 216, 0.62); }
+.vinyl .ink3 { color: rgba(240, 232, 216, 0.46); }
+
+/* ---------- now playing ---------- */
+.vinyl .np { padding: 18px 18px 0 18px; }
+.vinyl .np-text { margin-left: 16px; margin-top: 1px; }
+.vinyl .np-title {
+  font-family: "Stack Sans Headline", sans-serif;
+  font-size: 21px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.vinyl .np-artist { font-size: 14px; color: rgba(240, 232, 216, 0.86); margin-top: 3px; }
+.vinyl .np-album { font-size: 13px; color: rgba(240, 232, 216, 0.62); margin-top: 1px; }
+.vinyl .np-album label { text-decoration-line: underline; text-decoration-color: rgba(240, 232, 216, 0.35); }
+.vinyl .np-link:hover { color: #f0e8d8; }
+.vinyl .np-sub { font-size: 13px; color: rgba(240, 232, 216, 0.62); margin-top: 6px; }
+
+.vinyl .heart { min-width: 32px; min-height: 32px; font-size: 18px; color: rgba(240, 232, 216, 0.62); }
+.vinyl .heart.on { color: #f0e8d8; }
+.vinyl .heart:hover { color: #f0e8d8; }
+
+.vinyl .times { margin-top: 3px; color: rgba(240, 232, 216, 0.46); }
+
+.vinyl .controls { margin-top: 3px; }
+.vinyl .ctl { min-width: 40px; min-height: 52px; }
+.vinyl .ctl .icon { font-size: 22px; }
+.vinyl .ctl.toggle .icon { font-size: 18px; color: rgba(240, 232, 216, 0.46); }
+.vinyl .ctl.toggle.on .icon { color: #f0e8d8; }
+.vinyl .ctl .dot {
+  min-width: 4px; min-height: 4px; border-radius: 2px;
+  background-color: transparent;
+}
+.vinyl .ctl.toggle.on .dot { background-color: #f0e8d8; }
+.vinyl .ctl:hover .icon { color: #f0e8d8; }
+.vinyl .playbtn {
+  min-width: 52px; min-height: 52px; border-radius: 26px;
+  background-color: #f0e8d8; color: #181614;
+}
+.vinyl .playbtn:hover { background-color: #fbf5ea; }
+.vinyl .playbtn .icon { font-size: 26px; color: #181614; }
+
+.vinyl .volrow { margin-top: 10px; min-height: 28px; }
+.vinyl .volicon { font-size: 16px; color: rgba(240, 232, 216, 0.62); min-width: 16px; margin-right: 7px; }
+
+.vinyl .chip-device {
+  min-height: 28px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  padding: 0 10px 0 10px;
+  font-size: 12px;
+}
+.vinyl .chip-device:hover { background-color: rgba(255, 255, 255, 0.06); }
+.vinyl .chip-device .icon { font-size: 14px; color: rgba(240, 232, 216, 0.62); }
+
+/* sliders: seek (4 px track, 12 px knob) and volume (10 px knob) */
+.vinyl scale { padding: 0; margin: 0; min-height: 12px; }
+.vinyl scale trough {
+  min-height: 4px;
+  border-radius: 2px;
+  background-color: rgba(255, 255, 255, 0.14);
+  border: none;
+  box-shadow: none;
+  outline: none;
+}
+.vinyl scale highlight {
+  min-height: 4px;
+  border-radius: 2px;
+  background-color: #f0e8d8;
+  border: none;
+}
+.vinyl scale slider {
+  min-width: 12px; min-height: 12px;
+  margin: -4px;
+  border-radius: 6px;
+  background-color: #f0e8d8;
+  border: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  outline: none;
+}
+.vinyl scale:disabled slider { background-color: rgba(240, 232, 216, 0.6); }
+.vinyl scale.volume slider { min-width: 10px; min-height: 10px; margin: -3px; border-radius: 5px; }
+.vinyl scale.line trough, .vinyl scale.line highlight { min-height: 2px; border-radius: 1px; }
+.vinyl scale.line slider { min-width: 0; min-height: 0; margin: 0; background: none; box-shadow: none; }
+
+/* compact now playing */
+.vinyl .mini { padding: 14px 18px 0 18px; }
+.vinyl .mini-text { margin-left: 12px; }
+.vinyl .mini-title {
+  font-family: "Stack Sans Headline", sans-serif;
+  font-size: 15.5px; font-weight: 500;
+}
+.vinyl .mini-artist { font-size: 12px; color: rgba(240, 232, 216, 0.62); margin-top: 1px; }
+.vinyl .mini .ctl { min-width: 36px; min-height: 36px; }
+.vinyl .mini .ctl .icon { font-size: 20px; }
+.vinyl .mini .playbtn { min-width: 36px; min-height: 36px; border-radius: 18px; margin: 0 6px; }
+.vinyl .mini .playbtn .icon { font-size: 20px; }
+.vinyl .mini-line { margin-top: 12px; }
+
+/* player off: dim, like the mock-up */
+.vinyl .dim30 { opacity: 0.30; }
+.vinyl .dim45 { opacity: 0.45; }
+
+.vinyl .pill {
+  min-height: 30px;
+  border-radius: 15px;
+  padding: 0 14px 0 12px;
+  background-color: #f0e8d8;
+  color: #181614;
+  font-size: 13px;
+  font-weight: 600;
+}
+.vinyl .pill:hover { background-color: #fbf5ea; }
+.vinyl .pill .icon { font-size: 15px; color: #181614; margin-right: 6px; }
+.vinyl .pill:disabled { background-color: rgba(240, 232, 216, 0.55); }
+
+/* ---------- tabs ---------- */
+.vinyl .tabbar { padding: 10px 14px 8px 14px; }
+.vinyl .tab {
+  min-height: 30px;
+  padding: 0 13px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(240, 232, 216, 0.62);
+}
+.vinyl .tab:hover { color: #f0e8d8; background-color: rgba(255, 255, 255, 0.06); }
+.vinyl .tab:checked,
+.vinyl .tab:checked:hover {
+  background-color: #f0e8d8;
+  color: #181614;
+  font-weight: 600;
+}
+.vinyl .iconbtn {
+  min-width: 30px; min-height: 30px; border-radius: 8px;
+  color: rgba(240, 232, 216, 0.62);
+}
+.vinyl .iconbtn .icon { font-size: 17px; }
+.vinyl .iconbtn:hover { color: #f0e8d8; background-color: rgba(255, 255, 255, 0.06); }
+.vinyl .spotify-mark .icon { font-size: 15px; }
+.vinyl .spotify-mark { color: rgba(240, 232, 216, 0.46); }
+
+/* ---------- error / info line ---------- */
+.vinyl .errorline {
+  margin: 2px 18px 6px 18px;
+  min-height: 37px;
+  padding: 0 12px;
+  border-radius: 10px;
+  color: #f2a28f;
+  background-color: rgba(242, 162, 143, 0.10);
+  border: 1px solid rgba(242, 162, 143, 0.22);
+  font-size: 13px;
+}
+.vinyl .errorline .icon { font-size: 17px; margin-right: 10px; }
+.vinyl .errorline.info {
+  color: rgba(240, 232, 216, 0.86);
+  background-color: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+/* ---------- content and lists ---------- */
+.vinyl .content { padding: 4px 8px 0 8px; }
+.vinyl scrolledwindow, .vinyl viewport, .vinyl list { background: none; background-color: transparent; }
+.vinyl scrollbar { background: none; border: none; }
+.vinyl scrollbar slider { min-width: 3px; background-color: rgba(240, 232, 216, 0.22); border-radius: 2px; border: none; }
+
+.vinyl .chips { margin: 3px 7px 7px 7px; }
+.vinyl .chip {
+  min-height: 26px;
+  padding: 0 11px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  font-size: 12px;
+  color: rgba(240, 232, 216, 0.62);
+}
+.vinyl .chip:hover { color: #f0e8d8; background-color: rgba(255, 255, 255, 0.06); }
+.vinyl .chip:checked {
+  color: #f0e8d8;
+  background-color: rgba(240, 232, 216, 0.10);
+  border-color: rgba(240, 232, 216, 0.35);
+}
+
+.vinyl row.vrow {
+  min-height: 48px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: none;
+  outline: none;
+}
+.vinyl row.vrow:hover { background-color: rgba(255, 255, 255, 0.06); }
+.vinyl row.vrow.current { background-color: rgba(240, 232, 216, 0.08); }
+.vinyl row.vrow:focus-visible { outline: 1px solid rgba(240, 232, 216, 0.30); outline-offset: -1px; }
+.vinyl .row-title { font-size: 13.5px; color: #f0e8d8; }
+.vinyl .row-sub { font-size: 12px; color: rgba(240, 232, 216, 0.62); margin-top: 1px; }
+.vinyl .row-right { color: rgba(240, 232, 216, 0.46); margin-left: 8px; }
+.vinyl .row-right.icon { font-size: 16px; }
+.vinyl .explicit {
+  font-size: 9px; font-weight: 700; color: #181614;
+  background-color: rgba(240, 232, 216, 0.55);
+  border-radius: 2px; padding: 0 3px; margin-right: 5px;
+}
+
+.vinyl .cover { border-radius: 6px; background-color: rgba(255, 255, 255, 0.06); }
+.vinyl .cover.round { border-radius: 999px; }
+.vinyl .cover.big { border-radius: 8px; }
+.vinyl .liked-tile { background-color: #f0e8d8; color: #181614; }
+.vinyl .liked-tile .icon { font-size: 17px; color: #181614; }
+.vinyl .liked-tile.big .icon { font-size: 19px; }
+
+.vinyl .section {
+  margin: 10px 10px 4px 10px;
+  min-height: 18px;
+}
+.vinyl .section-label {
+  font-size: 11px; font-weight: 600; letter-spacing: 0.88px;
+  color: rgba(240, 232, 216, 0.46);
+}
+.vinyl .more { font-size: 12px; color: rgba(240, 232, 216, 0.62); padding: 0 2px; }
+.vinyl .more:hover { color: #f0e8d8; }
+.vinyl .section-note { font-size: 12px; color: rgba(240, 232, 216, 0.46); }
+
+/* track list header */
+.vinyl .listhead { margin: 2px 2px 6px 0; min-height: 48px; }
+.vinyl .backbtn { min-width: 32px; min-height: 32px; border-radius: 8px; color: rgba(240, 232, 216, 0.86); }
+.vinyl .backbtn .icon { font-size: 20px; }
+.vinyl .backbtn:hover { background-color: rgba(255, 255, 255, 0.06); }
+.vinyl .listhead-text { margin-left: 12px; }
+.vinyl .listhead-title {
+  font-family: "Stack Sans Headline", sans-serif;
+  font-size: 17px; font-weight: 500;
+}
+.vinyl .listhead-sub { font-size: 12px; color: rgba(240, 232, 216, 0.62); margin-top: 2px; }
+
+/* search field */
+.vinyl .searchfield {
+  min-height: 38px;
+  margin: 2px 7px 6px 7px;
+  padding: 0 6px 0 12px;
+  border-radius: 10px;
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+.vinyl .searchfield:focus-within { border-color: rgba(240, 232, 216, 0.35); }
+.vinyl .searchfield > .icon { font-size: 17px; color: rgba(240, 232, 216, 0.62); margin-right: 8px; }
+.vinyl .searchfield text {
+  background: none; color: #f0e8d8; font-size: 13.5px;
+  caret-color: #f0e8d8;
+}
+.vinyl .searchfield text selection { background-color: rgba(240, 232, 216, 0.25); }
+.vinyl .searchfield text placeholder { color: rgba(240, 232, 216, 0.46); }
+.vinyl .clearbtn { min-width: 26px; min-height: 26px; border-radius: 13px; color: rgba(240, 232, 216, 0.62); }
+.vinyl .clearbtn:hover { color: #f0e8d8; background-color: rgba(255, 255, 255, 0.08); }
+.vinyl .clearbtn .icon { font-size: 15px; }
+
+.vinyl .empty { margin: 24px 24px; font-size: 13px; color: rgba(240, 232, 216, 0.46); }
+.vinyl .notice {
+  margin: 6px 10px; padding: 12px 14px; border-radius: 10px;
+  background-color: rgba(255, 255, 255, 0.05);
+  font-size: 13px; color: rgba(240, 232, 216, 0.86);
+}
+.vinyl .notice .ink2 { font-size: 12px; margin-top: 4px; }
+
+/* settings */
+.vinyl .setrow { min-height: 52px; padding: 0 10px; border-radius: 10px; }
+.vinyl .setrow:hover { background-color: rgba(255, 255, 255, 0.04); }
+.vinyl switch {
+  min-width: 36px; min-height: 20px; border-radius: 11px; padding: 0;
+  background-color: rgba(255, 255, 255, 0.14); border: none; box-shadow: none;
+}
+.vinyl switch:checked { background-color: #f0e8d8; }
+.vinyl switch slider {
+  min-width: 16px; min-height: 16px; margin: 2px; border-radius: 8px;
+  background-color: #f0e8d8; box-shadow: none; border: none;
+}
+.vinyl switch:checked slider { background-color: #181614; }
+.vinyl .seg {
+  min-height: 26px; padding: 0 10px; border-radius: 8px; font-size: 12px;
+  color: rgba(240, 232, 216, 0.62);
+}
+.vinyl .seg:hover { background-color: rgba(255, 255, 255, 0.06); }
+.vinyl .seg:checked { background-color: #f0e8d8; color: #181614; font-weight: 600; }
+.vinyl .danger { color: #f2a28f; border: 1px solid rgba(242, 162, 143, 0.30); border-radius: 8px;
+  min-height: 28px; padding: 0 12px; font-size: 12px; }
+.vinyl .danger:hover { background-color: rgba(242, 162, 143, 0.10); }
+.vinyl .plainbtn { border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px;
+  min-height: 28px; padding: 0 12px; font-size: 12px; color: rgba(240, 232, 216, 0.86); }
+.vinyl .plainbtn:hover { background-color: rgba(255, 255, 255, 0.06); }
+.vinyl .about { margin: 14px 10px 4px 10px; font-size: 11px; color: rgba(240, 232, 216, 0.46); }
+
+/* login view */
+.vinyl .login { padding: 18px 18px 22px 18px; }
+.vinyl .login .errorline { margin: 0 0 0 0; min-height: 39px; }
+.vinyl .login .section-label { margin-top: 20px; }
+.vinyl .step { font-size: 13px; color: rgba(240, 232, 216, 0.86); margin-top: 8px; }
+.vinyl .codebox {
+  min-height: 35px; margin-top: 8px; margin-bottom: 4px;
+  padding: 0 6px 0 12px; border-radius: 10px;
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+.vinyl .codebox .mono { font-size: 12.5px; }
+.vinyl .codebox .prompt { color: rgba(240, 232, 216, 0.46); margin-right: 8px; }
+
+/* ---------- popover menus (right-click, devices) ---------- */
+popover.vinyl-menu { background: none; box-shadow: none; padding: 0; }
+popover.vinyl-menu > contents {
+  background-color: rgba(24, 22, 20, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 14px;
+  padding: 6px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  min-width: 196px;
+  font-family: "Stack Sans Text", sans-serif;
+  color: #f0e8d8;
+}
+popover.vinyl-menu button {
+  min-height: 34px; padding: 0 10px; border-radius: 8px;
+  background: none; border: none; box-shadow: none;
+  font-size: 13px; color: #f0e8d8;
+}
+popover.vinyl-menu button .icon {
+  font-family: "Symbols Nerd Font", "Symbols Nerd Font Mono";
+  font-size: 16px; color: rgba(240, 232, 216, 0.62); min-width: 18px; margin-right: 10px;
+}
+popover.vinyl-menu button:hover,
+popover.vinyl-menu button:focus-visible { background-color: #f0e8d8; color: #181614; outline: none; }
+popover.vinyl-menu button:hover .icon,
+popover.vinyl-menu button:focus-visible .icon { color: #181614; }
+popover.vinyl-menu .sep { min-height: 1px; background-color: rgba(255, 255, 255, 0.08); margin: 6px 4px; }
+popover.vinyl-menu .menu-head { font-size: 11px; font-weight: 600; letter-spacing: 0.88px;
+  color: rgba(240, 232, 216, 0.46); margin: 6px 10px 4px 10px; }
+popover.vinyl-menu .check { color: #f0e8d8; margin-left: 12px; }
+popover.vinyl-menu button:hover .check { color: #181614; }
+popover.vinyl-menu .sub { font-size: 11px; color: rgba(240, 232, 216, 0.46); margin-left: 8px; }
+popover.vinyl-menu button:hover .sub { color: rgba(24, 22, 20, 0.7); }
