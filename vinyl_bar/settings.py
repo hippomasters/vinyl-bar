@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from dataclasses import asdict, dataclass
 
 from vinyl_bar import paths
 from vinyl_bar.private_fs import ensure_private_dir
+
+PANEL_ANCHORS = ("auto", "bottom-right", "bottom-left", "top-right", "top-left",
+                 "bottom-center", "top-center")
+PANEL_MODES = ("auto", "layer", "window")
+PANEL_MARGIN_MAX = 1000
+MPRIS_BASE = "org.mpris.MediaPlayer2."
+# "auto", or a full MPRIS bus name prefix such as org.mpris.MediaPlayer2.spotify
+_MPRIS_PREFIX_RE = re.compile(r"org\.mpris\.MediaPlayer2(\.[A-Za-z0-9_-]+)+")
 
 
 @dataclass
@@ -18,6 +27,37 @@ class Settings:
     swipe_reverse: bool = False
     cover_cache_mb: int = 50
     vinyl_env_path: str | None = None
+    # Which local player to watch over MPRIS. "auto": spotifyd, then the
+    # official Spotify app, then any MPRIS player named like Spotify.
+    mpris_bus_prefix: str = "auto"
+    # Panel placement (used by the panel).
+    panel_anchor: str = "auto"
+    panel_margin: int = 56  # Waybar 38 + gap 10 + 8
+    panel_mode: str = "auto"
+
+
+def valid_mpris_prefix(value) -> bool:
+    return isinstance(value, str) and (value == "auto" or bool(_MPRIS_PREFIX_RE.fullmatch(value)))
+
+
+def _valid(name: str, value, default) -> bool:
+    if name == "vinyl_env_path":
+        return value is None or isinstance(value, str)
+    if type(value) is not type(default):
+        return False
+    if name == "device_name":
+        return bool(value.strip())
+    if name == "cover_cache_mb":
+        return value > 0
+    if name == "mpris_bus_prefix":
+        return valid_mpris_prefix(value)
+    if name == "panel_anchor":
+        return value in PANEL_ANCHORS
+    if name == "panel_mode":
+        return value in PANEL_MODES
+    if name == "panel_margin":
+        return 0 <= value <= PANEL_MARGIN_MAX
+    return True
 
 
 def load() -> Settings:
@@ -31,15 +71,7 @@ def load() -> Settings:
     valid = {}
     for name, default in asdict(Settings()).items():
         value = data.get(name, default)
-        if name == "vinyl_env_path":
-            ok = value is None or isinstance(value, str)
-        else:
-            ok = type(value) is type(default)
-        if name == "device_name":
-            ok = ok and bool(value.strip())
-        elif name == "cover_cache_mb":
-            ok = ok and value > 0
-        if ok:
+        if _valid(name, value, default):
             valid[name] = value
     return Settings(**valid)
 

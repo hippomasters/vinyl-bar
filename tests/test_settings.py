@@ -35,6 +35,47 @@ class SettingsReviewTests(unittest.TestCase):
         paths.settings_file().write_text('{"device_name":"Office", "swipe_reverse":true}')
         self.assertEqual(settings.load(), settings.Settings(device_name="Office", swipe_reverse=True))
 
+    def test_new_v02_defaults(self):
+        s = settings.Settings()
+        self.assertEqual(s.device_name, "Vinyl")
+        self.assertEqual(s.mpris_bus_prefix, "auto")
+        self.assertEqual(s.panel_anchor, "auto")
+        self.assertEqual(s.panel_margin, 56)
+        self.assertEqual(s.panel_mode, "auto")
+
+    def test_valid_new_values_load(self):
+        for anchor in ("auto", "bottom-right", "bottom-left", "top-right", "top-left",
+                       "bottom-center", "top-center"):
+            for mode in ("auto", "layer", "window"):
+                with self.subTest(anchor=anchor, mode=mode):
+                    paths.settings_file().write_text(json.dumps({
+                        "panel_anchor": anchor, "panel_mode": mode, "panel_margin": 0,
+                        "mpris_bus_prefix": "org.mpris.MediaPlayer2.spotify"}))
+                    s = settings.load()
+                    self.assertEqual((s.panel_anchor, s.panel_mode, s.panel_margin, s.mpris_bus_prefix),
+                                     (anchor, mode, 0, "org.mpris.MediaPlayer2.spotify"))
+
+    def test_invalid_new_values_use_defaults(self):
+        bad = [
+            {"panel_anchor": "middle"}, {"panel_anchor": "Bottom-Right"}, {"panel_anchor": 3},
+            {"panel_mode": "floating"}, {"panel_mode": None},
+            {"panel_margin": -1}, {"panel_margin": 5000}, {"panel_margin": 5.5},
+            {"panel_margin": True}, {"panel_margin": "56"},
+            {"mpris_bus_prefix": ""}, {"mpris_bus_prefix": "spotify"},
+            {"mpris_bus_prefix": "org.mpris.MediaPlayer2."}, {"mpris_bus_prefix": 1},
+            {"mpris_bus_prefix": "org.mpris.MediaPlayer2.a b"},
+        ]
+        for data in bad:
+            with self.subTest(data=data):
+                paths.settings_file().write_text(json.dumps(data))
+                self.assertEqual(settings.load(), settings.Settings())
+
+    def test_new_fields_round_trip(self):
+        s = settings.Settings(panel_anchor="top-center", panel_margin=12, panel_mode="window",
+                              mpris_bus_prefix="org.mpris.MediaPlayer2.ncspot")
+        settings.save(s)
+        self.assertEqual(settings.load(), s)
+
     def test_save_does_not_follow_predictable_temp_symlink(self):
         victim = paths.config_dir() / "victim"
         victim.write_text("keep")
