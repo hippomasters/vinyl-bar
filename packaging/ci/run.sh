@@ -119,7 +119,7 @@ user_tests() {
     echo "Skipped tests:"; grep -E '\.\.\. skipped' /tmp/suite.log || echo "  (none)"
     # The skip note is on the same line as the test name; "ok" may not be
     # (warnings can come between), so count names and skips only.
-    gui_total=$(grep -cE '\(test_panel_gui\.' /tmp/suite.log || true)
+    gui_total=$(grep -cE '\(test_panel_gui\.[^)]*\) \.\.\. ' /tmp/suite.log || true)
     gui_skip=$(grep -cE '\(test_panel_gui\..*\.\.\. skipped' /tmp/suite.log || true)
     echo "GUI tests: $gui_total run, $gui_skip skipped"
     if [ "$gui_total" -eq 0 ] || [ "$gui_skip" -ne 0 ]; then
