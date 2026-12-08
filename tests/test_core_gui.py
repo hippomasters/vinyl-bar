@@ -1,0 +1,97 @@
+"""Core features seen through the real panel window (GTK + a display).
+
+Skipped without GTK or a display. Uses fakes only.
+"""
+
+import importlib.util
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+GI = importlib.util.find_spec("gi") is not None
+READY = False
+if GI:
+    from vinyl_bar.panel import layer
+    layer.preload()
+    import gi
+    try:
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Adw", "1")
+        from gi.repository import Adw, Gdk, GLib, Gtk
+        Gtk.init()
+        READY = Gdk.Display.get_default() is not None
+    except (ValueError, ImportError):
+        pass
+
+if READY:
+    from vinyl_bar import settings
+    from vinyl_bar.fake import FakeSpotify
+    from vinyl_bar.fake_player import DEMO, FakePlayer
+    from vinyl_bar.panel.controller import FALLBACK_ALBUM_INFO, Controller
+    from vinyl_bar.panel.tasks import Tasks
+    from vinyl_bar.panel.window import PanelWindow
+
+
+def pump(until=None, timeout=3):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        while GLib.MainContext.default().pending():
+            GLib.MainContext.default().iteration(False)
+        if until is not None and until():
+            return True
+        time.sleep(0.005)
+    return until is None or until()
+
+
+@unittest.skipUnless(READY, "GTK4/libadwaita and a display are required")
+class StockSpotifydPanelTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = Adw.Application(application_id="io.github.hippomasters.VinylBar.CoreTests")
+        cls.app.register(None)
+        css = Gtk.CssProvider()
+        css.load_from_path(str(Path(__file__).resolve().parents[1] / "vinyl_bar/panel/style.css"))
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, 601)
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.env = patch.dict(os.environ, {"XDG_CACHE_HOME": self.temp.name,
+                                          "XDG_CONFIG_HOME": self.temp.name,
+                                          "VINYL_BAR_FAKE": "1"})
+        self.env.start()
+        self.api = FakeSpotify(delay=0, uris_restricted=True)
+        self.tasks = Tasks(GLib.idle_add)
+        self.covers = Tasks(GLib.idle_add)
+        self.settings = settings.Settings()
+        self.ctl = Controller(self.api, FakePlayer(DEMO), self.settings, self.tasks)
+        self.win = PanelWindow(self.app, self.ctl, self.tasks, self.covers,
+                               self.settings, None, None)
+        self.win.present()
+        self.ctl.start()
+        self.assertTrue(pump(lambda: self.ctl.state is not None))
+
+    def tearDown(self):
+        self.ctl.stop()
+        self.win.destroy()
+        pump(lambda: self.tasks.idle() and self.covers.idle())
+        self.tasks.shutdown()
+        self.covers.shutdown()
+        self.env.stop()
+        self.temp.cleanup()
+
+    def test_single_song_plays_from_album_and_says_so(self):
+        song = self.api.saved_tracks(0, 5).items[3]
+        self.ctl.play_uris([song.uri])
+        self.assertTrue(pump(lambda: self.win.line_rev.get_reveal_child()))
+        self.assertEqual(self.win.line_text.get_text(), FALLBACK_ALBUM_INFO)
+        self.assertTrue(self.win.line.has_css_class("info"))
+        self.assertTrue(pump(lambda: self.ctl.state is not None and self.ctl.state.track is not None
+                             and self.ctl.state.track.uri == song.uri, timeout=4))
+        self.assertEqual(self.ctl.state.context_uri, song.album.uri)
+
+
+if __name__ == "__main__":
+    unittest.main()
