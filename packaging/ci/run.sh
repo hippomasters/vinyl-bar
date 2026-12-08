@@ -59,30 +59,6 @@ make_user() {
 
 # ---- user steps --------------------------------------------------------------
 
-# Some GTK tests in test_panel_gui.py wait on layout/cover timing and fail
-# now and then on slow CI machines. If the only failures are there, run each
-# failed test again (up to 3 times) and pass with a warning. Any other
-# failure, or a GUI test that fails 3 times in a row, fails the job.
-retry_flaky_gui() {
-    local log=$1 ids id n
-    ids=$(sed -nE 's/^(FAIL|ERROR): [^ ]+ \(([^)]+)\)$/\2/p' "$log" | sort -u)
-    if [ -z "$ids" ] || printf '%s\n' "$ids" | grep -qv '^test_panel_gui\.'; then
-        echo "Failures outside test_panel_gui (or none parsed):"; printf '%s\n' "$ids"
-        exit 1
-    fi
-    for id in $ids; do
-        for n in 1 2 3; do
-            if (cd tests && PYTHONPATH="$SRC_HOME" dbus-run-session -- \
-                    python3 $PYW -m unittest "$id" >/tmp/retry.log 2>&1); then
-                echo "::warning::flaky GUI test passed on retry $n: $id"
-                continue 2
-            fi
-            tail -n 8 /tmp/retry.log
-        done
-        echo "GUI test failed 3 more times: $id"; exit 1
-    done
-}
-
 start_sway() {
     export XDG_RUNTIME_DIR=/tmp/xdg-rt-$USER_NAME
     mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
@@ -111,10 +87,11 @@ user_tests() {
     log "full suite under headless sway"
     start_sway
     python3 packaging/ci/gui_check.py
+    # No retries: every test must pass on the first run.
     rc=0
     dbus-run-session -- python3 $PYW -m unittest discover -s tests -v 2>&1 | tee /tmp/suite.log || rc=$?
     if [ "$rc" -ne 0 ]; then
-        retry_flaky_gui /tmp/suite.log
+        echo "test suite failed (exit $rc)"; exit "$rc"
     fi
     echo "Skipped tests:"; grep -E '\.\.\. skipped' /tmp/suite.log || echo "  (none)"
     # The skip note is on the same line as the test name; "ok" may not be

@@ -93,8 +93,15 @@ class PanelGtkTest(unittest.TestCase):
         self.assertEqual(set(self.win.navs), {"library"})  # lazy tabs
         self.assertTrue(pump(lambda: bool(self.win.playlists)))
         lib = self.win.navs["library"].top()
-        self.assertEqual(lib.list.get_row_at_index(0).get_child().get_first_child().get_width(), 36)
-        self.assertEqual(lib.list.get_row_at_index(1).get_child().get_first_child().get_width(), 36)
+
+        def cover_width(i):
+            row = lib.list.get_row_at_index(i)
+            return row.get_child().get_first_child().get_width() if row is not None else -1
+
+        # New rows get their size on a later layout pass: wait for it. Every
+        # cover must then be exactly 36 px (a stretched one never settles).
+        self.assertTrue(pump(lambda: cover_width(0) == 36 and cover_width(1) == 36),
+                        (cover_width(0), cover_width(1)))
 
     def test_library_pages_beyond_first_fifty(self):
         from vinyl_bar.models import Page, Playlist
@@ -295,11 +302,22 @@ class PanelGtkTest(unittest.TestCase):
         self.assertTrue(pump(lambda: any(c[0] == "set_volume" for c in self.api.calls)))
 
     def test_failed_playback_write_restores_confirmed_state(self):
+        # Check the UI at the moment the error arrives: a later successful
+        # poll may rightly clear a "No connection" line again.
+        seen = []
+        self.ctl.on("error", lambda e: seen.append(
+            (e, self.ctl.state.is_playing, self.win.line_rev.get_reveal_child(),
+             self.win.line_text.get_text())))
         self.api.fail("pause", errors.NoConnection())
         self.ctl.play_pause()
         self.assertFalse(self.ctl.state.is_playing)  # immediate UI response
-        self.assertTrue(pump(lambda: self.win.line_rev.get_reveal_child()))
-        self.assertTrue(self.ctl.state.is_playing)   # failed write must not change playback
+        self.assertTrue(pump(lambda: bool(seen)))
+        err, playing, revealed, text = seen[0]
+        self.assertIsInstance(err, errors.NoConnection)
+        self.assertTrue(playing)   # failed write must not change playback
+        self.assertTrue(revealed)
+        self.assertEqual(text, "No connection")
+        self.assertTrue(self.ctl.state.is_playing)
 
     def test_like_unlike(self):
         self.assertTrue(self.ctl.liked)
@@ -350,8 +368,9 @@ class PanelGtkTest(unittest.TestCase):
 
     def test_cover_request_from_previous_track_is_ignored(self):
         callbacks = []
+        # The first cover loads on a worker thread: wait for it.
+        self.assertTrue(pump(lambda: self.win.np.disc.cover is not None))
         tex = self.win.np.disc.cover
-        self.assertIsNotNone(tex)
         tracks = self.api.saved_tracks(0, 5).items
         with patch.object(self.win.covers, "request", side_effect=lambda url, cb: callbacks.append(cb)):
             self.win.np._on_track(tracks[0])

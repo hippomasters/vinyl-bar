@@ -253,6 +253,13 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn(line, doc, distro)
         self.assertEqual(set(lists["ARCH_RUNTIME"]), set(_bash_array("depends")))
 
+    def test_ci_never_retries_failed_tests(self):
+        """A test must pass on its first run in CI; no retry wrappers."""
+        for path in (CI_SCRIPT, WORKFLOW):
+            text = path.read_text().lower()
+            for word in ("retry", "rerun", "continue-on-error"):
+                self.assertFalse(word in text, f"{word!r} in {path}")
+
 
 if __name__ == "__main__":
     unittest.main()
