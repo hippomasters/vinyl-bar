@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 APP = "vinyl-bar"
@@ -25,7 +26,9 @@ def runtime_dir() -> Path:
     value = os.environ.get("XDG_RUNTIME_DIR")
     if value and os.path.isabs(value):
         return Path(value)
-    return cache_dir()
+    # Runtime locks/socket must survive logout's cache deletion. Callers
+    # verify ownership and mode 0700 before using this predictable directory.
+    return Path(tempfile.gettempdir()) / f"{APP}-{os.getuid()}"
 
 
 def credentials_file() -> Path:

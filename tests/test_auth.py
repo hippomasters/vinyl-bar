@@ -478,6 +478,21 @@ class LogoutTests(TempHome):
         self.assertTrue((paths.config_dir() / auth._LOCK_NAME).exists())
         self.assertEqual((paths.config_dir() / auth._LOCK_NAME).stat().st_ino, inode)
 
+    def test_logout_keeps_fallback_runtime_socket_and_ownership_lock(self):
+        from vinyl_bar.status import ControlServer
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": ""}), \
+                mock.patch("tempfile.gettempdir", return_value=self.tmp.name):
+            server = ControlServer()
+            self.addCleanup(server.close)
+            self.assertTrue(server.acquire())
+            inode = server.path.stat().st_ino
+            auth.logout()
+            self.assertTrue(server.path.exists())
+            self.assertEqual(server.path.stat().st_ino, inode)
+            second = ControlServer()
+            self.addCleanup(second.close)
+            self.assertFalse(second.acquire())
+
     def test_logout_removes_credentials_and_cache(self):
         self.write_creds()
         covers = paths.covers_dir()
