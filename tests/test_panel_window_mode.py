@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -101,6 +102,7 @@ class WindowModeProcessTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.env = dict(os.environ, VINYL_BAR_FAKE="1", VINYL_TEST_NO_LAYER="1",
+                        VINYL_TEST_REPORT_ACTIVE="1",
                         XDG_CONFIG_HOME=self.tmp.name, XDG_CACHE_HOME=self.tmp.name,
                         PYTHONPATH=os.pathsep.join(filter(None, [
                             os.environ.get("PYTHONPATH"), str(ROOT)])))
@@ -121,21 +123,40 @@ class WindowModeProcessTest(unittest.TestCase):
             if p.poll() is None:
                 p.kill()
                 p.wait(timeout=5)
+            reader = getattr(p, "reader", None)
+            if reader is not None:
+                reader.join(5)
+                p.stdout.close()
         closemark.just_closed(window=1e9)
         self.tmp.cleanup()
 
     def start(self, *args, env=None):
         p = subprocess.Popen([sys.executable, RUNNER, *args], cwd=ROOT, env=env or self.env,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        # Read the output on a thread, so a test can wait for "panel-active".
+        p.lines, p.active = [], threading.Event()
+
+        def read():
+            for line in p.stdout:
+                p.lines.append(line)
+                if line.strip() == "panel-active":
+                    p.active.set()
+
+        p.reader = threading.Thread(target=read, daemon=True)
+        p.reader.start()
         self.procs.append(p)
         return p
+
+    def output(self, p) -> str:
+        return "".join(p.lines)
 
     def wait_window(self, p, sway, timeout=8.0):
         """Wait until the panel window is mapped (and focused when sway is known)."""
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             if p.poll() is not None:
-                self.fail("panel exited: " + p.stdout.read())
+                p.reader.join(5)
+                self.fail("panel exited: " + self.output(p))
             if sway is None:
                 time.sleep(1.5)
                 return None
@@ -147,7 +168,11 @@ class WindowModeProcessTest(unittest.TestCase):
         self.fail("panel window did not appear")
 
     def ended(self, p, timeout=5):
-        out, _ = p.communicate(timeout=timeout)
+        try:
+            p.wait(timeout=timeout)
+        finally:
+            p.reader.join(5)
+        out = self.output(p)
         self.assertEqual(p.returncode, 0, out)
         self.assertNotIn("Traceback", out)
         return out
@@ -181,6 +206,7 @@ class WindowModeProcessTest(unittest.TestCase):
     def test_escape_closes(self):
         p = self.start("--toggle")
         self.wait_window(p, _sway_env())
+        self.assertTrue(p.active.wait(10), "GTK never saw the window active")
         subprocess.run(["wtype", "-k", "Escape"], env=self.env, check=True, timeout=5)
         self.ended(p)
 
@@ -190,6 +216,8 @@ class WindowModeProcessTest(unittest.TestCase):
             self.skipTest("needs swaymsg, a sway socket and wtype")
         p = self.start("--toggle")
         self.wait_window(p, sway)
+        # Move focus away only after GTK has seen the window active.
+        self.assertTrue(p.active.wait(10), "GTK never saw the window active")
         swaymsg(sway, "workspace", "vinyl-test-away")
         try:
             self.ended(p)

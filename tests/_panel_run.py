@@ -25,4 +25,18 @@ if os.environ.get("VINYL_TEST_MODE"):
 
     settings.load = _load_with_mode
 
+if os.environ.get("VINYL_TEST_REPORT_ACTIVE") == "1":
+    # Tell the test when GTK itself sees the window as active (window mode),
+    # so a focus-loss test never moves focus away before GTK saw it arrive.
+    from vinyl_bar.panel import app as _app
+
+    _active_changed = _app.App._active_changed
+
+    def _report_active(self, win, pspec):
+        if win.is_active():
+            print("panel-active", flush=True)
+        return _active_changed(self, win, pspec)
+
+    _app.App._active_changed = _report_active
+
 raise SystemExit(run(sys.argv[1:]))
