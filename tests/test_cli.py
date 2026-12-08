@@ -216,6 +216,22 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("PyGObject", err)
 
+    def test_missing_gi_inside_part_run_is_friendly(self):
+        def run(argv):
+            raise ModuleNotFoundError("No module named gi", name="gi")
+        mod = fake_module("vinyl_bar.status", run=run)
+        with mock.patch.dict(sys.modules, {"vinyl_bar.status": mod}):
+            code, _, err = run_cli("status")
+        self.assertEqual(code, 1)
+        self.assertIn("PyGObject", err)
+
+    def test_local_io_failure_is_a_short_cli_error(self):
+        with mock.patch.object(auth, "logout", side_effect=PermissionError("denied")):
+            code, _, err = run_cli("logout")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(err.strip().splitlines()), 1)
+        self.assertTrue(err.startswith("vinyl-bar:"))
+
     def test_other_import_errors_are_not_hidden(self):
         def imp(name, *a, **kw):
             raise ModuleNotFoundError("No module named 'vinyl_bar.helper'", name="vinyl_bar.helper")

@@ -160,6 +160,14 @@ def main(argv: list[str] | None = None) -> int:
     except errors.VinylBarError as exc:
         print(f"vinyl-bar: {exc.user_message}", file=sys.stderr)
         return 1
+    except ModuleNotFoundError as exc:
+        if exc.name and (exc.name == "gi" or exc.name.startswith("gi.")):
+            print("vinyl-bar: PyGObject (python-gobject) is not installed", file=sys.stderr)
+            return 1
+        raise
+    except OSError:
+        print("vinyl-bar: Cannot access local files or services", file=sys.stderr)
+        return 1
     except (KeyboardInterrupt, EOFError):
         print("vinyl-bar: Cancelled", file=sys.stderr)
         return 1
