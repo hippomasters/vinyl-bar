@@ -222,7 +222,8 @@ class TransportTests(Base):
                     c.devices()
 
     def test_server_error_is_api_error(self):
-        c = self.client(make_response(502, "bad gateway"))
+        c = self.client(make_response(502, "bad gateway"), make_response(502, "bad gateway"))
+        c._sleep = lambda s: None
         with self.assertRaises(errors.ApiError) as cm:
             c.devices()
         self.assertEqual(cm.exception.status, 502)
@@ -737,6 +738,106 @@ class FallbackTests(Base):
     def test_empty_list_is_rejected(self):
         with self.assertRaises(ValueError):
             self.client().play_tracks([], device_id="dv")
+
+
+# ----------------------------------------------------------------- 5xx: Spotify not answering
+
+GATEWAY_HTML = "<html><body><h1>502 Bad Gateway</h1></body></html>"
+
+
+def bad_gateway(status=502):
+    return make_response(status, GATEWAY_HTML if status == 502 else {"error": {"status": status,
+                                                                            "message": "Bad gateway"}})
+
+
+class ServerErrorTests(Base):
+    def client(self, *responses):
+        c = super().client(*responses)
+        self.sleeps = []
+        c._sleep = self.sleeps.append
+        return c
+
+    def test_friendly_error_for_each_5xx(self):
+        for status in (500, 502, 503, 504):
+            with self.subTest(status=status):
+                c = self.client(bad_gateway(status), bad_gateway(status))
+                with self.assertRaises(api.ServerUnavailable) as cm:
+                    c.devices()
+                self.assertIsInstance(cm.exception, errors.ApiError)
+                self.assertEqual(cm.exception.status, status)
+                self.assertEqual(cm.exception.user_message,
+                                 "Spotify is not answering. Try again in a moment.")
+
+    def test_read_is_retried_once_after_a_second(self):
+        c = self.client(bad_gateway(), make_response(200, {"devices": [DEVICE_VINYL]}))
+        self.assertEqual([d.id for d in c.devices()], ["dv"])
+        self.assertEqual(len(self.http.calls), 2)
+        self.assertEqual(self.sleeps, [api.SERVER_RETRY_DELAY_S])
+        self.assertAlmostEqual(api.SERVER_RETRY_DELAY_S, 1.0, delta=0.5)
+
+    def test_read_gives_up_after_one_retry(self):
+        c = self.client(bad_gateway(), bad_gateway(), make_response(200, {}))
+        with self.assertRaises(api.ServerUnavailable):
+            c.playback_state()
+        self.assertEqual(len(self.http.calls), 2)
+
+    def test_safe_commands_are_retried_once(self):
+        cases = [
+            (lambda c: c.pause(device_id="dv"), "/me/player/pause"),
+            (lambda c: c.resume(device_id="dv"), "/me/player/play"),
+            (lambda c: c.next(device_id="dv"), "/me/player/next"),
+            (lambda c: c.previous(device_id="dv"), "/me/player/previous"),
+            (lambda c: c.seek(1000, device_id="dv"), "/me/player/seek"),
+            (lambda c: c.set_volume(30, device_id="dv"), "/me/player/volume"),
+        ]
+        for fn, path in cases:
+            with self.subTest(path=path):
+                c = self.client(bad_gateway(503), make_response(204))
+                fn(c)
+                self.assertEqual([self.call(i)[1] for i in range(2)], [path, path])
+                self.assertEqual(self.sleeps, [api.SERVER_RETRY_DELAY_S])
+
+    def test_play_and_queue_are_never_retried(self):
+        cases = [
+            lambda c: c.play(device_id="dv", uris=["spotify:track:t1"]),
+            lambda c: c.play(device_id="dv", context_uri="spotify:album:al1"),
+            lambda c: c.add_to_queue("spotify:track:t1", device_id="dv"),
+        ]
+        for fn in cases:
+            with self.subTest(fn=fn):
+                c = self.client(bad_gateway(), make_response(204))
+                with self.assertRaises(api.ServerUnavailable):
+                    fn(c)
+                self.assertEqual(len(self.http.calls), 1)
+                self.assertEqual(self.sleeps, [])
+
+    def test_other_writes_are_not_retried(self):
+        for fn in (lambda c: c.transfer("dv"), lambda c: c.set_shuffle(True),
+                   lambda c: c.set_repeat("off"), lambda c: c.library_save(["spotify:track:t1"])):
+            with self.subTest(fn=fn):
+                c = self.client(bad_gateway(), make_response(204))
+                with self.assertRaises(api.ServerUnavailable):
+                    fn(c)
+                self.assertEqual(len(self.http.calls), 1)
+
+    def test_retry_after_401_refresh_still_works(self):
+        c = self.client(make_response(401, {}), bad_gateway(),
+                        make_response(200, {"devices": [DEVICE_VINYL]}))
+        self.assertEqual(len(c.devices()), 1)
+        self.assertEqual(self.session.refreshes, 1)
+
+    def test_connection_drop_on_retry_is_no_connection(self):
+        c = self.client(bad_gateway(), requests.ConnectionError("down"))
+        with self.assertRaises(errors.NoConnection):
+            c.devices()
+
+    def test_other_errors_are_not_retried(self):
+        for status in (400, 404, 429, 501):
+            with self.subTest(status=status):
+                c = self.client(make_response(status, {"error": {"message": "x"}}), make_response(200, {}))
+                with self.assertRaises(errors.VinylBarError):
+                    c.devices()
+                self.assertEqual(len(self.http.calls), 1)
 
 
 if __name__ == "__main__":

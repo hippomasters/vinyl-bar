@@ -11,6 +11,7 @@ top tracks are not available.
 
 from __future__ import annotations
 
+import time
 import urllib.parse
 from dataclasses import replace
 from typing import Any, Callable, Iterable, Iterator
@@ -48,6 +49,18 @@ class RestrictionViolated(errors.Forbidden):
     """
 
     user_message = "Spotify rejected this playback command: restriction violated"
+
+
+class ServerUnavailable(errors.ApiError):
+    """Spotify answered 500/502/503/504 (e.g. during a short internet drop)."""
+
+    def __init__(self, status: int, reason: str = ""):
+        super().__init__(status, reason)
+        self.user_message = "Spotify is not answering. Try again in a moment."
+
+
+SERVER_ERRORS = (500, 502, 503, 504)
+SERVER_RETRY_DELAY_S = 1.0
 
 
 _FORBIDDEN_PLAYLIST = (
@@ -267,6 +280,7 @@ class SpotifyClient:
             self._session = None
             self._provider = session_provider
         self._timeout = timeout
+        self._sleep = time.sleep
 
     # -- transport -----------------------------------------------------
 
@@ -292,10 +306,14 @@ class SpotifyClient:
 
     def _request(self, method: str, path: str, params: dict | None = None,
                  json_body: Any = None, *, expect_json: bool = True,
-                 forbidden_message: str | None = None) -> Any:
+                 forbidden_message: str | None = None, retry: bool | None = None) -> Any:
+        """One API call. On 500/502/503/504 it is sent once more after
+        SERVER_RETRY_DELAY_S when `retry` is true (default: only for GET)."""
         session = self._get_session()
         url = API_BASE + path
         params = {k: v for k, v in (params or {}).items() if v is not None} or None
+        if retry is None:
+            retry = method == "GET"
         resp = self._send(session, method, url, params, json_body)
         if resp.status_code == 401:
             refresh = getattr(session, "refresh", None)
@@ -305,6 +323,9 @@ class SpotifyClient:
             resp = self._send(session, method, url, params, json_body)
             if resp.status_code == 401:
                 raise errors.NotLoggedIn()
+        if retry and resp.status_code in SERVER_ERRORS:
+            self._sleep(SERVER_RETRY_DELAY_S)
+            resp = self._send(session, method, url, params, json_body)
         self._raise_for_status(resp, path, forbidden_message)
         if resp.status_code in (202, 204) or not resp.content:
             return None
@@ -354,11 +375,14 @@ class SpotifyClient:
             raise errors.Forbidden(forbidden_message)
         if status == 404 and path.startswith("/me/player"):
             raise errors.DeviceNotFound()
+        if status in SERVER_ERRORS:
+            raise ServerUnavailable(status, reason or message)
         raise errors.ApiError(status, reason or message)
 
     def _command(self, method: str, path: str, params: dict | None = None,
-                 json_body: Any = None) -> None:
-        self._request(method, path, params, json_body, expect_json=False)
+                 json_body: Any = None, *, retry: bool = False) -> None:
+        """A write. `retry=True` only for commands that are safe to send twice."""
+        self._request(method, path, params, json_body, expect_json=False, retry=retry)
 
     # -- reads ---------------------------------------------------------
 
@@ -534,20 +558,20 @@ class SpotifyClient:
                                          device_id=device_id, context_uri=context_uri)
 
     def pause(self, device_id: str | None = None) -> None:
-        self._command("PUT", "/me/player/pause", {"device_id": device_id})
+        self._command("PUT", "/me/player/pause", {"device_id": device_id}, retry=True)
 
     def resume(self, device_id: str | None = None) -> None:
-        self._command("PUT", "/me/player/play", {"device_id": device_id})
+        self._command("PUT", "/me/player/play", {"device_id": device_id}, retry=True)
 
     def next(self, device_id: str | None = None) -> None:
-        self._command("POST", "/me/player/next", {"device_id": device_id})
+        self._command("POST", "/me/player/next", {"device_id": device_id}, retry=True)
 
     def previous(self, device_id: str | None = None) -> None:
-        self._command("POST", "/me/player/previous", {"device_id": device_id})
+        self._command("POST", "/me/player/previous", {"device_id": device_id}, retry=True)
 
     def seek(self, ms: int, device_id: str | None = None) -> None:
         self._command("PUT", "/me/player/seek",
-                      {"position_ms": max(0, int(ms)), "device_id": device_id})
+                      {"position_ms": max(0, int(ms)), "device_id": device_id}, retry=True)
 
     def set_shuffle(self, state: bool, device_id: str | None = None) -> None:
         self._command("PUT", "/me/player/shuffle",
@@ -560,7 +584,7 @@ class SpotifyClient:
 
     def set_volume(self, pct: int, device_id: str | None = None) -> None:
         self._command("PUT", "/me/player/volume",
-                      {"volume_percent": _clamp(pct, 0, 100), "device_id": device_id})
+                      {"volume_percent": _clamp(pct, 0, 100), "device_id": device_id}, retry=True)
 
     def add_to_queue(self, uri: str, device_id: str | None = None) -> None:
         self._command("POST", "/me/player/queue", {"uri": uri, "device_id": device_id})
