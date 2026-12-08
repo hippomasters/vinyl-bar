@@ -222,7 +222,10 @@ def play_tracks_with_fallback(client, uris: list[str], offset_uri: str | None = 
     first_error: Exception | None = None
     if device_id not in blocked:
         try:
-            client.play(device_id=device_id, uris=uris, offset_uri=offset_uri)
+            if offset_uri:
+                client.play(device_id=device_id, uris=uris, offset_uri=offset_uri)
+            else:
+                client.play(device_id=device_id, uris=uris)
             return "uris"
         except RestrictionViolated as exc:
             blocked.add(device_id)

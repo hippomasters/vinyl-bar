@@ -156,6 +156,19 @@ class LogoutTests(unittest.TestCase):
 
 
 class DispatchTests(unittest.TestCase):
+    def test_doctor_lazy_with_flag(self):
+        calls = []
+        mod = fake_module("vinyl_bar.doctor", run=lambda argv: calls.append(argv) or 1)
+        with mock.patch.dict(sys.modules, {"vinyl_bar.doctor": mod}):
+            self.assertEqual(run_cli("doctor")[0], 1)
+            self.assertEqual(run_cli("doctor", "--test-playback")[0], 1)
+        self.assertEqual(calls, [[], ["--test-playback"]])
+
+    def test_doctor_in_help(self):
+        code, out, _ = run_cli("--help")
+        self.assertEqual(code, 0)
+        self.assertIn("doctor", out)
+
     def test_status_lazy(self):
         calls = []
         mod = fake_module("vinyl_bar.status", run=lambda argv: calls.append(argv) or 0)

@@ -9,6 +9,7 @@ exposes `run(argv: list[str]) -> int`:
   vinyl-bar ctl CMD            -> ctl.run([CMD])
   vinyl-bar panel [ARGS]       -> panel.run([ARGS])
   vinyl-bar toggle [ARGS]      -> panel.run(["--toggle", ARGS])
+  vinyl-bar doctor [--test-playback] -> doctor.run([...])
 """
 
 from __future__ import annotations
@@ -66,6 +67,10 @@ def _build_parser() -> argparse.ArgumentParser:
     panel.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     toggle = sub.add_parser("toggle", help="open the panel, or close it if open")
     toggle.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+
+    doctor = sub.add_parser("doctor", help="check this computer and print fixes")
+    doctor.add_argument("--test-playback", action="store_true",
+                        help="also test single-song play (starts music on your player)")
     return p
 
 
@@ -157,6 +162,8 @@ def main(argv: list[str] | None = None) -> int:
             return _run_part("vinyl_bar.panel", list(args.args))
         if args.command == "toggle":
             return _run_part("vinyl_bar.panel", ["--toggle", *args.args])
+        if args.command == "doctor":
+            return _run_part("vinyl_bar.doctor", ["--test-playback"] if args.test_playback else [])
     except errors.VinylBarError as exc:
         print(f"vinyl-bar: {exc.user_message}", file=sys.stderr)
         return 1
