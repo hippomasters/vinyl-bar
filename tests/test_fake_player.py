@@ -1,0 +1,85 @@
+import unittest
+
+from vinyl_bar import errors
+from vinyl_bar.fake_player import FakePlayer
+from vinyl_bar.models import LocalState
+
+SONG = LocalState(status="Playing", title="Paper Lanterns", artist="Juniper Vale",
+                  album="Low Tide Hours", length_us=225_000_000, position_us=83_000_000,
+                  volume=0.5)
+
+
+class FakePlayerTest(unittest.TestCase):
+    def test_defaults_to_off(self):
+        p = FakePlayer()
+        self.assertEqual(p.state().status, "Off")
+        self.assertFalse(p.spotifyd_running())
+        self.assertIsNone(p.mpris_name())
+
+    def test_settable_state_and_running(self):
+        p = FakePlayer(SONG)
+        self.assertEqual(p.state(), SONG)
+        self.assertTrue(p.spotifyd_running())
+        self.assertTrue(p.mpris_name().startswith("org.mpris.MediaPlayer2.spotifyd"))
+
+    def test_records_calls(self):
+        p = FakePlayer(SONG)
+        p.next()
+        p.previous()
+        p.volume_step(5)
+        p.play_pause()
+        self.assertEqual(p.calls, [("next",), ("previous",), ("volume_step", 5), ("play_pause",)])
+        self.assertEqual(p.count("next"), 1)
+
+    def test_play_pause_toggles_and_notifies(self):
+        p = FakePlayer(SONG)
+        seen = []
+        p.subscribe(lambda *a: seen.append(p.state().status))
+        p.play_pause()
+        self.assertEqual(p.state().status, "Paused")
+        p.play_pause()
+        self.assertEqual(p.state().status, "Playing")
+        self.assertEqual(seen, ["Paused", "Playing"])
+
+    def test_volume_clamped(self):
+        p = FakePlayer(SONG)
+        for _ in range(20):
+            p.volume_step(5)
+        self.assertEqual(p.state().volume, 1.0)
+        for _ in range(30):
+            p.volume_step(-5)
+        self.assertEqual(p.state().volume, 0.0)
+
+    def test_set_state_notifies_subscribers(self):
+        p = FakePlayer()
+        seen = []
+        p.subscribe(lambda *a: seen.append(1))
+        p.set_state(SONG)
+        self.assertEqual(seen, [1])
+        self.assertEqual(p.state(), SONG)
+
+    def test_fail_raises_once_per_setting(self):
+        p = FakePlayer(SONG)
+        p.fail["next"] = errors.PlayerNotRunning()
+        with self.assertRaises(errors.PlayerNotRunning):
+            p.next()
+        p.fail["state"] = RuntimeError("dbus gone")
+        with self.assertRaises(RuntimeError):
+            p.state()
+        del p.fail["state"]
+        self.assertEqual(p.state(), SONG)
+
+    def test_off_player_raises_on_actions(self):
+        p = FakePlayer()
+        with self.assertRaises(errors.PlayerNotRunning):
+            p.next()
+
+    def test_start_spotifyd(self):
+        p = FakePlayer()
+        p.start_spotifyd()
+        self.assertTrue(p.spotifyd_running())
+        self.assertEqual(p.state().status, "Stopped")
+
+
+if __name__ == "__main__":
+    unittest.main()
