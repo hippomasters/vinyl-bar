@@ -9,7 +9,12 @@ Multi-song queue order, transfer and Autoplay need further real-device tests.
 This is development code, not a finished release. See
 `docs/integrated-review.md` for the earlier review and remaining limits.
 
-No project license has been selected yet. Public visibility is not a license grant.
+## License
+
+Public domain: [The Unlicense](LICENSE). Anyone may use, copy, change, sell or
+share this code for any purpose, with no conditions. This covers the Vinyl Bar
+code in this repository only. spotifyd and other dependencies keep their own
+licenses.
 
 ## Install
 
