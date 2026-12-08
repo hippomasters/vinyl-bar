@@ -18,7 +18,7 @@ ARCH_RUNTIME="python python-requests python-gobject python-cairo gtk4 libadwaita
 ARCH_TEST="sway dbus make git lua sudo base-devel python-pip python-setuptools python-build python-installer python-wheel"
 DEBIAN_RUNTIME="python3 python3-requests python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 libgtk4-layer-shell0 gir1.2-gtk4layershell-1.0"
 DEBIAN_TEST="sway dbus make git lua5.4 python3-venv python3-pip python3-setuptools ca-certificates util-linux procps"
-FEDORA_RUNTIME="python3 python3-requests python3-gobject python3-cairo gtk4 libadwaita gtk4-layer-shell"
+FEDORA_RUNTIME="python3 python3-requests python3-gobject python3-cairo gobject-introspection gtk4 libadwaita gtk4-layer-shell"
 FEDORA_TEST="sway dbus-daemon make git lua python3-pip python3-setuptools util-linux shadow-utils findutils procps-ng"
 
 USER_NAME=builder
@@ -84,12 +84,13 @@ user_tests() {
     dbus-run-session -- python3 -m unittest discover -s tests -v 2>&1 | tee /tmp/suite.log
     if ! grep -qE '^OK' /tmp/suite.log; then exit 1; fi
     echo "Skipped tests:"; grep -E '\.\.\. skipped' /tmp/suite.log || echo "  (none)"
-
-    log "GUI tests alone (must run, none skipped)"
-    dbus-run-session -- python3 -m unittest discover -s tests -p test_panel_gui.py \
-        2>&1 | tee /tmp/gui.log
-    if ! grep -qE '^Ran [1-9][0-9]* tests' /tmp/gui.log || [ "$(tail -n 1 /tmp/gui.log)" != OK ]; then
-        echo "GUI tests did not all run under sway"; exit 1
+    # The skip note is on the same line as the test name; "ok" may not be
+    # (warnings can come between), so count names and skips only.
+    gui_total=$(grep -cE '\(test_panel_gui\.' /tmp/suite.log || true)
+    gui_skip=$(grep -cE '\(test_panel_gui\..*\.\.\. skipped' /tmp/suite.log || true)
+    echo "GUI tests: $gui_total run, $gui_skip skipped"
+    if [ "$gui_total" -eq 0 ] || [ "$gui_skip" -ne 0 ]; then
+        echo "GUI tests did not run under sway"; exit 1
     fi
 
     log "make install PREFIX=\$HOME/.local"
