@@ -8,12 +8,15 @@ from __future__ import annotations
 import hashlib
 import os
 import threading
+import tempfile
+import stat
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 from vinyl_bar import errors
+from vinyl_bar.private_fs import ensure_private_dir
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
@@ -50,14 +53,19 @@ class CoverCache:
 
     def cached(self, url: str) -> Path | None:
         path = self.path_for(url)
-        return path if path.exists() else None
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            return None
+        return path if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() else None
 
     def get(self, url: str) -> Path:
         with self._lock:
             if self._closed:
                 raise errors.VinylBarError("Cover cache is closed")
+        ensure_private_dir(self.dir)
         path = self.path_for(url)
-        if path.exists():
+        if self.cached(url) is not None:
             now = time.time()
             try:
                 os.utime(path, (now, now))  # mark as recently used
@@ -68,10 +76,17 @@ class CoverCache:
         with self._lock:
             if self._closed:
                 raise errors.VinylBarError("Cover cache is closed")
-            self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-            tmp = path.with_suffix(f".tmp{threading.get_ident()}")
-            tmp.write_bytes(data)
-            os.replace(tmp, path)
+            ensure_private_dir(self.dir)
+            fd, temporary = tempfile.mkstemp(prefix=".cover-", dir=self.dir)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(data)
+                os.replace(temporary, path)
+            finally:
+                try:
+                    os.unlink(temporary)
+                except FileNotFoundError:
+                    pass
         self.prune()
         return path
 
@@ -82,8 +97,8 @@ class CoverCache:
         except FileNotFoundError:
             return out
         for e in entries:
-            if e.is_file() and e.name.endswith(".img"):
-                st = e.stat()
+            if e.is_file(follow_symlinks=False) and e.name.endswith(".img"):
+                st = e.stat(follow_symlinks=False)
                 out.append((st.st_mtime, st.st_size, Path(e.path)))
         return out
 

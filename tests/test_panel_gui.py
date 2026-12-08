@@ -146,7 +146,8 @@ class PanelGtkTest(unittest.TestCase):
         row.on_activate()
         self.assertTrue(pump(lambda: any(c[0] == "play" for c in self.api.calls)))
         calls = [c for c in self.api.calls if c[0] == "play"]
-        self.assertEqual(calls[-1][2], {"uris": [row.track.uri]})
+        self.assertEqual(calls[-1][2], {"uris": [row.track.uri],
+                                            "device_id": self.api.find_device("Vinyl").id})
 
     def test_search_debounce_and_latest_results(self):
         self.win.show_tab("search")

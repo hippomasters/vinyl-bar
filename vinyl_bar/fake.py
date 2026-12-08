@@ -568,25 +568,35 @@ class FakeSpotify:
         self._playing = True
         self._set_progress(position_ms)
 
+    def _target(self, device_id):
+        if device_id is not None:
+            if not any(d.id == device_id for d in self._devices):
+                raise errors.DeviceNotFound()
+            self._devices = [replace(d, is_active=d.id == device_id) for d in self._devices]
+
     @_api
-    def pause(self) -> None:
+    def pause(self, device_id=None) -> None:
+        self._target(device_id)
         if self._playing:
             self._set_progress(self._progress())
             self._playing = False
 
     @_api
-    def resume(self) -> None:
+    def resume(self, device_id=None) -> None:
+        self._target(device_id)
         if not self._playing and self._has_playback:
             self._since = self._clock()
             self._playing = True
 
     @_api
-    def next(self) -> None:
+    def next(self, device_id=None) -> None:
+        self._target(device_id)
         if self._advance():
             self._set_progress(0)
 
     @_api
-    def previous(self) -> None:
+    def previous(self, device_id=None) -> None:
+        self._target(device_id)
         if self._history:
             prev = self._history.pop()
             if self._pos > 0 and self._order[self._pos - 1] == prev:
@@ -596,29 +606,34 @@ class FakeSpotify:
         self._set_progress(0)
 
     @_api
-    def seek(self, ms: int) -> None:
+    def seek(self, ms: int, device_id=None) -> None:
+        self._target(device_id)
         cur = self._current()
         if cur:
             self._set_progress(min(int(ms), cur.duration_ms))
 
     @_api
-    def set_shuffle(self, state: bool) -> None:
+    def set_shuffle(self, state: bool, device_id=None) -> None:
+        self._target(device_id)
         self._shuffle = bool(state)
 
     @_api
-    def set_repeat(self, mode: str) -> None:
+    def set_repeat(self, mode: str, device_id=None) -> None:
+        self._target(device_id)
         if mode not in ("off", "context", "track"):
             raise ValueError(f"bad repeat mode: {mode}")
         self._repeat = mode
 
     @_api
-    def set_volume(self, pct: int) -> None:
+    def set_volume(self, pct: int, device_id=None) -> None:
+        self._target(device_id)
         pct = max(0, min(100, int(pct)))
         self._devices = [replace(dv, volume_percent=pct) if dv.is_active else dv
                          for dv in self._devices]
 
     @_api
-    def add_to_queue(self, uri: str) -> None:
+    def add_to_queue(self, uri: str, device_id=None) -> None:
+        self._target(device_id)
         if self._current() is None:
             raise errors.DeviceNotFound()
         self._user_queue.insert(0, self._track_by_uri(uri))

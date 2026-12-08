@@ -187,6 +187,18 @@ class Controller:
 
         self.tasks.run(fn, *args, done=ok, fail=fail, **kwargs)
 
+    def _device_act(self, fn, *args, **kwargs) -> None:
+        # Capture the displayed selection on GTK's thread, but resolve its name
+        # afresh in the worker. Never send an implicit account-active command.
+        name = (self.state.device.name if self.state and self.state.device
+                else self.settings.device_name)
+
+        def run():
+            dev = self.client.find_device(name)
+            return fn(*args, device_id=dev.id)
+
+        self._act(run, **kwargs)
+
     # ---- actions -----------------------------------------------------------
     def play_pause(self) -> None:
         st = self.state
@@ -197,10 +209,10 @@ class Controller:
             return
         if st.is_playing:
             self._optimistic(is_playing=False)
-            self._act(self.client.pause)
+            self._device_act(self.client.pause)
         else:
             self._optimistic(is_playing=True)
-            self._act(self.client.resume)
+            self._device_act(self.client.resume)
 
     def _start_on_vinyl(self):
         dev = self.client.ensure_vinyl_device(self.settings)
@@ -208,12 +220,12 @@ class Controller:
 
     def next(self) -> None:
         if self.mode == "normal":
-            self._act(self.client.next, refresh=True)
+            self._device_act(self.client.next, refresh=True)
             self.refresh_soon(900)
 
     def previous(self) -> None:
         if self.mode == "normal":
-            self._act(self.client.previous)
+            self._device_act(self.client.previous)
             self.refresh_soon(900)
 
     def seek(self, ms: int) -> None:
@@ -223,7 +235,7 @@ class Controller:
         ms = max(0, min(int(ms), st.track.duration_ms))
         self._optimistic(progress_ms=ms)
         self.fetched_at = time.monotonic()
-        self._act(self.client.seek, ms)
+        self._device_act(self.client.seek, ms)
 
     def seek_by(self, delta_ms: int) -> None:
         st = self.state
@@ -237,7 +249,7 @@ class Controller:
             return
         new = not st.shuffle
         self._optimistic(shuffle=new)
-        self._act(self.client.set_shuffle, new)
+        self._device_act(self.client.set_shuffle, new)
 
     def cycle_repeat(self) -> None:
         st = self.state
@@ -245,7 +257,7 @@ class Controller:
             return
         new = logic.next_repeat(st.repeat)
         self._optimistic(repeat=new)
-        self._act(self.client.set_repeat, new)
+        self._device_act(self.client.set_repeat, new)
 
     def toggle_like(self) -> None:
         st = self.state
@@ -286,7 +298,7 @@ class Controller:
         self._vol_id = None
         pct, self._vol_pending = self._vol_pending, None
         if pct is not None:
-            self._act(self.client.set_volume, pct, refresh=False, key="volume")
+            self._device_act(self.client.set_volume, pct, refresh=False, key="volume")
         return GLib.SOURCE_REMOVE
 
     def volume(self) -> int | None:
@@ -308,14 +320,10 @@ class Controller:
         self.refresh_soon(1200)
 
     def _play(self, **kwargs) -> None:
-        def run():
-            try:
-                self.client.play(**kwargs)
-            except errors.DeviceNotFound:
-                dev = self.client.ensure_vinyl_device(self.settings)
-                self.client.play(device_id=dev.id, **kwargs)
+        def run(*, device_id):
+            self.client.play(device_id=device_id, **kwargs)
 
-        self._act(run)
+        self._device_act(run)
         self.refresh_soon(1000)
 
     def play_context(self, context_uri: str, offset_uri: str | None = None) -> None:
@@ -331,7 +339,7 @@ class Controller:
             self._play(uris=list(uris))
 
     def add_to_queue(self, uri: str, message: str = "Added to queue") -> None:
-        self._act(self.client.add_to_queue, uri, refresh=False,
+        self._device_act(self.client.add_to_queue, uri, refresh=False,
                   done=lambda _r: (self.emit("info", message), self.emit("queue-changed")))
 
     def jump_in_queue(self, queue: list, index: int) -> None:
@@ -339,11 +347,11 @@ class Controller:
         plan = logic.plan_queue_jump(queue, index, st.context_uri if st else None)
         n = plan[1]
 
-        def skip():
+        def skip(*, device_id):
             for _ in range(n):
-                self.client.next()
+                self.client.next(device_id=device_id)
 
-        self._act(skip)
+        self._device_act(skip)
         self.refresh_soon(1000)
 
     def start_player(self) -> None:
