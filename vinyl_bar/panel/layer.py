@@ -2,15 +2,13 @@
 
 libgtk4-layer-shell must be loaded before libwayland-client, which `gi`
 pulls in with GTK. So preload() runs before the first `import gi`.
-Without layer-shell the panel cannot be placed above the bar; we stop with
-an error, unless VINYL_BAR_DEV_WINDOW=1 asks for a plain window (development
-only).
+Where layer-shell is not usable (GNOME, X11, or `panel_mode = "window"`)
+the panel opens as a normal window instead (window mode, see app.py).
 """
 
 from __future__ import annotations
 
 import ctypes
-import os
 import sys
 
 _LIBS = ("libgtk4-layer-shell.so", "libgtk4-layer-shell.so.0")
@@ -35,10 +33,6 @@ def preload() -> bool:
         return True
     _loaded = False
     return False
-
-
-def dev_window_allowed() -> bool:
-    return os.environ.get("VINYL_BAR_DEV_WINDOW") == "1"
 
 
 def module():

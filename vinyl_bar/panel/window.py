@@ -153,10 +153,10 @@ class PanelWindow(Gtk.ApplicationWindow):
         L.init_for_window(self)
         L.set_namespace(self, layer.NAMESPACE)
         L.set_layer(self, L.Layer.OVERLAY)
-        L.set_anchor(self, L.Edge.BOTTOM, True)
-        L.set_anchor(self, L.Edge.RIGHT, True)
-        L.set_margin(self, L.Edge.BOTTOM, placement.margin_bottom)
-        L.set_margin(self, L.Edge.RIGHT, placement.margin_right)
+        # Anchor one vertical edge and, unless centred, one side edge.
+        for edge, margin in position.layer_edges(L, placement):
+            L.set_anchor(self, edge, True)
+            L.set_margin(self, edge, margin)
         # -1: ignore other surfaces' exclusive zones, so margins count from the screen edge.
         L.set_exclusive_zone(self, -1)
         L.set_keyboard_mode(self, L.KeyboardMode.EXCLUSIVE)
@@ -246,10 +246,35 @@ class PanelWindow(Gtk.ApplicationWindow):
         url = logic.open_url(uri)
         if not url:
             return
+
+        def done(launcher, res):
+            try:
+                ok = launcher.launch_finish(res)
+            except GLib.Error:
+                ok = False
+            if ok:
+                # The panel sits above all windows; close it so the opened
+                # page is visible (it used to open hidden behind the panel).
+                app = self.get_application()
+                if app is not None and hasattr(app, "close_panel"):
+                    app.close_panel()
+            else:
+                self._show_line("Could not open the link. Set a default web browser.", seconds=6)
+
         try:
-            Gtk.UriLauncher.new(url).launch(self, None, None, None)
+            # parent=None on purpose: passing the layer-shell panel as parent
+            # makes GTK export a layer surface for the portal, which Hyprland
+            # rejects with Wayland protocol error 71 and kills the panel.
+            Gtk.UriLauncher.new(url).launch(None, None, done)
         except (AttributeError, TypeError):
-            Gio.AppInfo.launch_default_for_uri(url, None)
+            try:
+                Gio.AppInfo.launch_default_for_uri(url, None)
+            except GLib.Error:
+                self._show_line("Could not open the link. Set a default web browser.", seconds=6)
+                return
+            app = self.get_application()
+            if app is not None and hasattr(app, "close_panel"):
+                app.close_panel()
 
     def _open_current(self):
         nav = self.current_nav()
@@ -505,7 +530,3 @@ def find_monitor(name):
         if m.get_connector() == name:
             return m
     return None
-
-
-def placement():
-    return position.placement_from_hyprland()

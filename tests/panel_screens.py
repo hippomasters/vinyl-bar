@@ -29,7 +29,27 @@ from gi.repository import GLib, Gtk  # noqa: E402
 from vinyl_bar.panel import app as app_mod  # noqa: E402
 
 SCENE, OUT = sys.argv[1], sys.argv[2]
-FULL = SCENE == "now-playing"
+FULL = SCENE == "now-playing" or os.environ.get("VINYL_SCREEN_FULL") == "1"
+
+# Test-only overrides (the real values come from settings.json):
+#   VINYL_SCREEN_MODE=window|layer|auto   VINYL_SCREEN_ANCHOR=top-right ...
+#   VINYL_SCREEN_MARGIN=40   VINYL_SCREEN_NO_LAYER=1 (act as if layer-shell is missing)
+if any(k in os.environ for k in ("VINYL_SCREEN_MODE", "VINYL_SCREEN_ANCHOR",
+                                 "VINYL_SCREEN_MARGIN")):
+    from vinyl_bar import settings as _settings  # noqa: E402
+
+    _load = _settings.load
+
+    def _patched_load():
+        s = _load()
+        s.panel_mode = os.environ.get("VINYL_SCREEN_MODE", getattr(s, "panel_mode", "auto"))
+        s.panel_anchor = os.environ.get("VINYL_SCREEN_ANCHOR", getattr(s, "panel_anchor", "auto"))
+        s.panel_margin = int(os.environ.get("VINYL_SCREEN_MARGIN", getattr(s, "panel_margin", 56)))
+        return s
+
+    _settings.load = _patched_load
+if os.environ.get("VINYL_SCREEN_NO_LAYER") == "1":
+    layer.module = lambda: None
 
 
 def later(ms, fn):
