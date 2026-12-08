@@ -20,15 +20,15 @@ remains an independent unresolved compatibility check.
 | Play next versus Add to queue | Fixed misleading success: Play next is disabled and explains the missing insertion operation; Add to queue remains functional. GTK test activates the latter. | No emulated queue-reordering feature was added. |
 | Queue jump | Source reviewed; index + 1 consecutive Next commands, one freshly resolved explicit device ID, no context replacement. Added actual-client/HTTP-double test: a second-call 429 stops remaining skips, emits an error, and emits no success. Existing GTK jump test passes. | Best-effort, not atomic. Queue changes, other controls, or remote execution ordering can change the selected destination. Completed skips cannot be undone. Real queue jumping is not verified. |
 | Liked Songs pagination | Fixed offsets derived from filtered item counts. Track-list pages and the play worker now use server offset + limit. An empty filtered page no longer prematurely ends the play scan; the list advances through empty pages. New GTK regressions exercise these paths. | Reading the full library precedes playback and can take time or encounter rate limits. No cancellation of already-running HTTP calls is claimed. |
-| Liked Songs >100 URIs | Existing fake GTK test submits 248 URIs; it passes. Reviewed the actual client: it submits the URI array in one request, without chunking or a client-side length limit. | **Not a live limit test.** No verified maximum, >100 live acceptance, 977-track acceptance or continuation protocol is established. Do not invent a 100-URI cap, silently truncate, or send successive Play calls (which would replace playback). |
+| Liked Songs >100 URIs | Existing fake GTK test submits 248 URIs; it passes. Reviewed the actual client: it submits the URI array in one request, without chunking or a client-side length limit. | **Not a live limit test.** No verified maximum, >100 live acceptance, full-library acceptance or continuation protocol is established. Do not invent a 100-URI cap, silently truncate, or send successive Play calls (which would replace playback). |
 | Real signatures/device targets | `make_real` constructs lazily without login/network. Existing actual-client transport tests cover explicit target IDs on panel playback writes; added saved-track URI-to-play-payload check. Transfer remains an explicit device-ID operation. | A fresh name lookup is not a guarantee against duplicate device names. Host multi-device behavior remains a separate check. |
 | URI parsing and observed 403 | `_track` copies the saved track's `uri` string unchanged; `saved_tracks` unwraps `items[].track`. Added a fixture using this shape and the coordinator's reported 403 error shape, passed through the actual client and controller. | No captured live saved-track JSON/URI was supplied to this agent. This establishes local mapping/payload behavior, not the validity or playability of the coordinator's particular URI. |
 | Error propagation/no false success | Fixed the observed playback-restriction error being reduced to a vague Forbidden message. Player-path 403 restriction responses now display a specific safe message. The new actual-client test confirms the old displayed track remains and no success info is emitted. Existing optimistic rollback, login, Premium, network and rate-limit tests pass. | The restriction message does not diagnose its remote cause. No bypass, automatic repeated play or unsupported payload workaround was added. |
-| Startup/single instance/close | Ran real subprocess probe against container headless Wayland and private D-Bus: second toggle closes; exclusive-keyboard Esc closes; transparent-catcher outside click closes. All three returned true, exit 0, no panel traceback. Startup/cleanup and worker-result suppression were source reviewed. | Not Hyprland/laptop validation. A running HTTP request is not forcibly aborted; executor workers can outlive surface destruction briefly. |
+| Startup/single instance/close | Ran real subprocess probe against container headless Wayland and private D-Bus: second toggle closes; exclusive-keyboard Esc closes; transparent-catcher outside click closes. All three returned true, exit 0, no panel traceback. Startup/cleanup and worker-result suppression were source reviewed. | Not Hyprland/real-hardware validation. A running HTTP request is not forcibly aborted; executor workers can outlive surface destruction briefly. |
 | Image transport | Fixed HTTPS-to-HTTP redirect downgrade. A real urllib opener with mocked transport responses now rejects the redirect before an HTTP request. Timeout and bounded image-byte reads remain. No Spotify auth header is attached to image downloads. | HTTPS URLs are not a hostname allowlist or SSRF sandbox. No real image-server fetch is claimed by this regression. |
 | Image files/logout | Retained earlier random private temporary files and symlink rejection. Fixed a remaining close/preparation race: cache directory creation/cache-hit handling now holds the same lock as close, so a worker cannot prepare a directory after close returns. New threaded regression failed first, then passed. Existing late-download-close regression passes. | XDG ancestors are trusted; hostile same-UID/root access is outside this protection. CLI logout alone cannot recall an already-sent remote request. |
 | Logout errors | Public CLI helper tests cover command, nonzero exit and timeout; panel closes only on successful helper completion. Source reviewed quiescing of controller and cover workers before local deletion. | Live logout/re-login is not exercised here. If the logout helper fails, the panel reports the error but its polling/covers have already stopped; close/reopen to resume. |
-| README/public readiness | Corrected queue semantics, large-library claims, fake-only evidence, Cairo install dependency, logout retention/revocation wording, HTTPS redirects and development status. Removed stale pre-merge fake-player wording. Tracked filenames contain no `.env`/credentials file. Compile and whitespace checks pass. | No tracked LICENSE/COPYING file exists. Owner must choose licensing before presenting an openly reusable public release. No exhaustive secret-history audit or clean-machine package installation is claimed. |
+| README/public readiness | Corrected queue semantics, large-library claims, fake-only evidence, Cairo install dependency, logout retention/revocation wording, HTTPS redirects and development status. Removed stale pre-merge fake-player wording. Tracked filenames contain no `.env`/credentials file. Compile and whitespace checks pass. | No tracked LICENSE/COPYING file exists. A license must be chosen before presenting an openly reusable public release (done later: The Unlicense). No exhaustive secret-history audit or clean-machine package installation is claimed. |
 | Visual/host scope | Prior rendered-screen path was supplied as context only; no new screenshots or visual reapproval were performed. | Blur, fractional scaling, physical touchpad behavior, actual audio and host placement remain coordinator/user checks. |
 
 ## Fixes and test-first evidence
@@ -80,7 +80,7 @@ Process probe:
 
 ```sh
 XDG_RUNTIME_DIR=/tmp/xdg-rt WAYLAND_DISPLAY=wayland-1 \
-  VINYL_BAR_TEST_POINTER=/root/vinyl-review-pointer \
+  VINYL_BAR_TEST_POINTER=<pointer-helper> \
   PYTHONPATH=/usr/lib/python3/dist-packages:$PWD \
   dbus-run-session -- /usr/bin/python3 tests/panel_process_probe.py
 # second_toggle_closes: true
@@ -88,12 +88,12 @@ XDG_RUNTIME_DIR=/tmp/xdg-rt WAYLAND_DISPLAY=wayland-1 \
 # transparent_catcher_outside_click_closes: true
 ```
 
-The existing pointer helper's source was inspected at `/tmp/vpointer/probe.c`.
-Execution from `/tmp/vpointer/probe` failed with permission denied despite its
-executable mode. `install -m 700 /tmp/vpointer/probe /root/vinyl-review-pointer`
+The existing pointer helper's source was inspected. Running it from its first
+temporary location failed with permission denied despite its executable mode.
+A copy installed with `install -m 700` into a container-local path
 provided a container-local executable for the successful rerun; no host input
 was generated. First-frame probe timings were 350/370/320 ms on that rerun;
-these are process-start/container measurements, not laptop performance claims.
+these are process-start/container measurements, not real-hardware performance claims.
 
 Also run successfully: `/usr/bin/python3 -m compileall -q vinyl_bar tests` and
 `git diff --check`. No independent second reviewer, Ruff or Bandit result is
@@ -105,7 +105,8 @@ No unsupported external limit claim is based on those attempts.
 
 The coordinator reported during this review:
 
-- OAuth success; actual API lists 105 playlists and 977 liked tracks.
+- OAuth success; the actual API lists the account's playlists and liked tracks
+  (a library of several hundred liked tracks).
 - spotifyd renamed to Vinyl, autoplay enabled, service active.
 - `transfer(Vinyl, false)` succeeded; readback unexpectedly showed an old track
   playing. This is not evidence of a successful selected-track start.
@@ -116,7 +117,7 @@ The coordinator reported during this review:
   >100-URI limit.
 - Device reported active, unrestricted and volume-capable. Those flags do not
   establish that a particular Play request will be accepted.
-- MPRIS `org.mpris.MediaPlayer2.spotifyd.instance494992` appeared;
+- An MPRIS name `org.mpris.MediaPlayer2.spotifyd.instance<pid>` appeared;
   `Player.state` reported Playing. Explicit pause succeeded and API readback
   confirmed `is_playing=False`.
 

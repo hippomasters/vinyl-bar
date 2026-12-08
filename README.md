@@ -1,68 +1,180 @@
 # Vinyl Bar
 
-A Spotify mini player for Waybar on Hyprland. It plays through spotifyd.
+A small Spotify player for Linux desktops: one icon in Waybar and a glass panel
+that opens on tap.
 
-**Development status:** the native panel, login and library access work on the
-owner's Arch laptop. Direct song selection works with a test spotifyd build that
-backports librespot PR #1875; the packaged spotifyd 0.4.2 still rejects it.
-Multi-song queue order, transfer and Autoplay need further real-device tests.
-This is development code, not a finished release. See
-`docs/integrated-review.md` for the earlier review and remaining limits.
+![Vinyl Bar panel above Waybar, with Now Playing and the Library tab. The song, artist, album and playlist names are fake placeholder data.](docs/images/layer-now-playing.png)
 
-## License
+| Window mode (GNOME, X11) | Panel at the top right |
+|---|---|
+| ![Vinyl Bar as a normal window with the song menu open. All music names are fake placeholder data.](docs/images/window-mode-song-menu.png) | ![Vinyl Bar panel anchored at the top right of the screen. All music names are fake placeholder data.](docs/images/layer-top-right.png) |
 
-Public domain: [The Unlicense](LICENSE). Anyone may use, copy, change, sell or
-share this code for any purpose, with no conditions. This covers the Vinyl Bar
-code in this repository only. The repository contains no third-party code,
-fonts, images or binaries. Runtime dependencies are used, not bundled, and keep
-their own licenses: requests (Apache-2.0), PyGObject, GTK 4, libadwaita
-(LGPL-2.1-or-later), gtk4-layer-shell (MIT), playerctl (LGPL-3.0), Waybar (MIT),
-spotifyd (GPL-3.0, a separate program). If you share a patched spotifyd binary,
-the GPL requires you to share its source and patch too. "Spotify" is a
-trademark of Spotify AB; this project is not made or endorsed by Spotify.
+The screenshots use the built-in fake data. The music names are invented.
+
+Vinyl Bar controls Spotify through the Spotify Web API and a local Spotify
+Connect player. It does not play audio itself.
+
+## Features
+
+- Waybar icon: tap to open the panel; touchpad gestures for play/pause,
+  previous/next and volume; a tooltip with the song and time.
+- Panel: Now Playing with seek, shuffle, repeat, like and volume; device list;
+  Library (Liked Songs, playlists, albums, recently played); Search; Queue.
+- Works without Waybar: bind keys to `vinyl-bar toggle` and `vinyl-bar ctl`.
+- Opens as a layer panel on compositors with layer-shell, and as a normal
+  window on GNOME and X11.
+- When your local player is the active device, play, pause, next, previous,
+  seek and volume go to it over MPRIS first. They keep working when Spotify's
+  servers do not answer.
+- Works with stock spotifyd. If the player refuses a single song, Vinyl Bar
+  plays the song inside its album instead.
+- `vinyl-bar doctor` checks your setup and prints a fix for each problem.
+
+## Works on
+
+Vinyl Bar needs Linux, Wayland or X11, GTK 4 and libadwaita.
+
+| Desktop | Panel | Placement | Tested |
+|---|---|---|---|
+| Hyprland | Layer panel with blur | Above the bar icon, under the pointer | Yes, on real hardware (Arch) |
+| Sway | Layer panel, no blur | Fixed corner (default bottom right) on the focused output | Only in CI (headless Sway) |
+| Other wlroots compositors | Layer panel | Fixed corner (default bottom right) | No |
+| KDE Plasma (Wayland) | Layer panel | Fixed corner (default bottom right) | No |
+| GNOME | Normal window | The compositor places it | No |
+| X11 | Normal window | The window manager places it | No |
+
+Verified on real hardware: Arch Linux, Hyprland, Waybar, stock spotifyd 0.4.2
+and a spotifyd build with the single-song fix. `vinyl-bar doctor` passes there.
+Not yet verified on real hardware: the official Spotify client, Sway, KDE,
+GNOME window mode and X11.
+
+CI runs the tests on Arch, Debian trixie and Fedora (see
+[Development](#development)).
+
+## Requirements
+
+- **Spotify Premium.** The Web API controls playback only for Premium accounts.
+- **Your own Spotify developer app.** Vinyl Bar has no shared app. See
+  [Spotify developer app](#spotify-developer-app).
+- **A Spotify Connect player** on this computer:
+  - **spotifyd** (recommended). It runs in the background as a user service.
+    See [spotifyd](#spotifyd).
+  - The **official Spotify app**. It must be open. (Not tested on real
+    hardware.)
+- Python 3.11 or newer, `requests`, PyGObject with cairo, GTK 4, libadwaita.
+- gtk4-layer-shell for the layer panel. Without it the panel opens as a window.
+- Optional: Waybar for the bar icon, playerctl.
+- Optional fonts: Stack Sans Text, Stack Sans Headline, JetBrainsMono Nerd Font
+  and Symbols Nerd Font. Without them GTK uses other fonts and the bar icon may
+  show a box. Vinyl Bar does not include these fonts.
+
+## Spotify developer app
+
+Spotify keeps each new app in Development Mode. In Development Mode, an app
+has a maximum of 5 users, and each user must have Spotify Premium. Each person
+who uses Vinyl Bar should make their own app.
+
+1. Go to <https://developer.spotify.com/dashboard> and log in.
+2. Click **Create app**.
+3. Type a name (for example `Vinyl Bar`) and a short description.
+4. In **Redirect URIs**, type `http://127.0.0.1:3000/callback` and click
+   **Add**. The text must be exactly the same.
+5. In the API list, select **Web API**.
+6. Accept the terms and click **Save**.
+7. Open the app's **Settings**. Copy the **Client ID**. Click
+   **View client secret** if you want to use the secret.
+8. Optional: to let another Spotify account use your app, add its name and
+   email under **User Management**. Your own account does not need this.
 
 ## Install
 
-You need Python 3.13 or newer, `python-requests`, `python-gobject`, GTK 4,
-libadwaita, `gtk4-layer-shell` and a running `spotifyd` user service with
-MPRIS on (`use_mpris = true`). On Arch:
+### 1. System packages
+
+Arch Linux:
 
 ```sh
-sudo pacman -S --needed python-requests python-gobject python-cairo gtk4 libadwaita gtk4-layer-shell spotifyd
+sudo pacman -S --needed python python-requests python-gobject python-cairo gtk4 libadwaita gtk4-layer-shell
 ```
 
-Copy the app and link the launcher:
+Debian 13 (trixie):
 
 ```sh
-git clone https://github.com/hippomasters/vinyl-bar ~/.local/share/vinyl-bar
-mkdir -p ~/.local/bin
-ln -s ~/.local/share/vinyl-bar/bin/vinyl-bar ~/.local/bin/vinyl-bar
+sudo apt install python3 python3-requests python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 libgtk4-layer-shell0 gir1.2-gtk4layershell-1.0
+```
+
+Fedora:
+
+```sh
+sudo dnf install python3 python3-requests python3-gobject python3-cairo gobject-introspection gtk4 libadwaita gtk4-layer-shell
+```
+
+Other distros are not tested. Install the same libraries and their GObject
+introspection data. [packaging/DEPENDENCIES.md](packaging/DEPENDENCIES.md) has
+the details and what CI checks.
+
+### 2. Vinyl Bar (pick one)
+
+**`make install`** (no root):
+
+```sh
+git clone https://github.com/hippomasters/vinyl-bar
+cd vinyl-bar
+make install PREFIX=$HOME/.local
 vinyl-bar --version
 ```
 
-`bin/vinyl-bar` follows the symlink, finds the app folder and runs
-`python3 -m vinyl_bar`. To use another Python, set `VINYL_BAR_PYTHON`.
-`~/.local/bin` must be in your `PATH`.
+This copies the app to `~/.local/share/vinyl-bar/` and links
+`~/.local/bin/vinyl-bar`. `~/.local/bin` must be in your `PATH`. For all users:
+`sudo make install PREFIX=/usr/local` (not tested in CI).
 
-Run the tests:
+**pip** in a virtual environment. PyGObject must come from the distro, so use
+`--system-site-packages`:
 
 ```sh
-cd ~/.local/share/vinyl-bar
-python3 -m unittest discover -s tests -v
+python3 -m venv --system-site-packages ~/.local/share/vinyl-bar-venv
+~/.local/share/vinyl-bar-venv/bin/pip install git+https://github.com/hippomasters/vinyl-bar
+~/.local/share/vinyl-bar-venv/bin/vinyl-bar --version
 ```
+
+On Debian, install `python3-venv` first. The Waybar and Hyprland snippets are in
+`~/.local/share/vinyl-bar-venv/share/vinyl-bar/contrib/`.
+
+**Arch package** (`vinyl-bar-git`):
+
+```sh
+git clone https://github.com/hippomasters/vinyl-bar
+cd vinyl-bar/packaging/arch
+makepkg -si
+```
+
+This installs `/usr/bin/vinyl-bar` and the snippets in
+`/usr/share/vinyl-bar/contrib/`.
+
+**From a git clone:** link `bin/vinyl-bar` into your `PATH`. To use another
+Python, set `VINYL_BAR_PYTHON`.
+
+### 3. Check
+
+```sh
+vinyl-bar doctor
+```
+
+See [vinyl-bar doctor](#vinyl-bar-doctor).
 
 ## Log in
 
-You need your own Spotify app (Spotify for Developers dashboard) with the
-redirect URI `http://127.0.0.1:3000/callback`. Spotify Premium is required.
+Give the Client ID. Type the secret when asked, or leave it empty to log in
+with PKCE (no secret):
 
-Read the Client ID, secret and redirect URI from a `.env` file:
+```sh
+vinyl-bar login --client-id YOUR_CLIENT_ID
+```
+
+Or read the values from a `.env` file:
 
 ```sh
 vinyl-bar login --import-env ~/path/to/.env
 ```
-
-The file may contain:
 
 ```sh
 SPOTIFY_CLIENT_ID=...
@@ -70,188 +182,185 @@ SPOTIFY_CLIENT_SECRET=...
 REDIRECT_URI=http://127.0.0.1:3000/callback
 ```
 
-Or give the Client ID and type the secret when asked. Leave the secret
-empty to log in with PKCE (no secret):
-
-```sh
-vinyl-bar login --client-id YOUR_CLIENT_ID
-```
-
-If `vinyl_env_path` is set in `~/.config/vinyl-bar/settings.json`, a plain
-`vinyl-bar login` reads that file.
+If `vinyl_env_path` is set in the settings, a plain `vinyl-bar login` reads that
+file. With no option and no file, `vinyl-bar login` asks for the Client ID.
 
 The browser opens Spotify's page. Click **Agree**. The page then says
-"Logged in". The link is also printed in the terminal; use `--no-browser`
-to only print it. Login waits up to 2 minutes.
+"Logged in". Login waits up to 2 minutes.
 
-Nothing else may use port 3000 during login (close any other app that uses
-the same redirect URI). Other options: `--redirect-uri URI` (must be `http`
-on `127.0.0.1`, `localhost` or `[::1]` with a port).
+| Option | Use |
+|---|---|
+| `--no-browser` | Only print the login link. |
+| `--redirect-uri URI` | Use another redirect URI. It must be `http` on `127.0.0.1`, `localhost` or `[::1]` with a port, and it must be in your Spotify app. |
 
-The token renews itself. Log in again only if Spotify access is removed.
+No other program may use port 3000 during login. The token renews itself. Log
+in again only if you remove the app's access in your Spotify account.
 
-## Log out / data
+## spotifyd
 
-```sh
-vinyl-bar logout
+Install spotifyd from your distro (Arch: `sudo pacman -S spotifyd`) or from
+<https://github.com/Spotifyd/spotifyd>.
+
+Put this in `~/.config/spotifyd/spotifyd.conf`:
+
+```toml
+[global]
+device_name = "Vinyl"
+use_mpris = true
+autoplay = true
 ```
 
-This deletes the app's saved credentials and its whole cache folder (cover art).
-Your settings file and any original imported `.env` file stay. An empty
-credential-refresh lock also stays so other processes cannot race logout.
-Logout removes local credentials; it does not revoke access on Spotify's servers.
+- `device_name` must match Vinyl Bar's `device_name` setting (default `Vinyl`).
+- `use_mpris = true` lets the bar and panel control spotifyd locally.
+- `autoplay = true` lets spotifyd continue with similar songs after a single
+  song.
 
-Files:
+Log spotifyd in to Spotify once, then start it as a user service:
 
-| File | Content |
-|---|---|
-| `~/.config/vinyl-bar/credentials.json` | Client ID, secret, redirect URI, tokens. Mode 0600, folder 0700. |
-| `~/.config/vinyl-bar/settings.json` | Settings (no secrets). |
-| `~/.cache/vinyl-bar/` | Cover art cache (max 50 MB). |
+```sh
+spotifyd authenticate
+systemctl --user enable --now spotifyd
+```
 
-`XDG_CONFIG_HOME` and `XDG_CACHE_HOME` are used when set. Tokens are never
-printed or logged. To also remove access on Spotify's side, remove the app
-under "Manage apps" in your Spotify account.
-<!-- Bar sections below. Other sections come from the core and panel parts. -->
+### Single songs on stock spotifyd
+
+Stock spotifyd 0.4.2 rejects a Web API play of single songs with
+`403 Restriction violated`. This is a librespot bug. Albums, playlists and
+Liked Songs play correctly.
+
+Vinyl Bar works around this:
+
+- A song from a playlist, an album or Liked Songs always plays inside that
+  list. Next follows the list order. This works on stock spotifyd.
+- A song from Search or Recently played is first sent as a single song. If the
+  player refuses it, Vinyl Bar plays the same song inside its album.
+
+The panel then shows this line once: "This player can't start single songs;
+playing from the album instead." Vinyl Bar remembers the device until the panel
+closes, so later plays go straight to the album.
+
+### Build spotifyd with the single-song fix (optional)
+
+[librespot PR #1870](https://github.com/librespot-org/librespot/pull/1870)
+fixes single-song plays. It is not merged yet. To use it now, build spotifyd
+yourself. These are the main steps; we did not test them in a clean build.
+
+1. Install Rust with <https://rustup.rs> and the build packages from the
+   spotifyd documentation (Arch: `base-devel alsa-lib libogg libpulse dbus`).
+2. Get spotifyd 0.4.2:
+
+   ```sh
+   git clone https://github.com/Spotifyd/spotifyd
+   cd spotifyd
+   git checkout v0.4.2
+   ```
+
+3. Put the source of `librespot-connect` 0.8.0 (the version spotifyd 0.4.2
+   uses) in `vendor/`:
+
+   ```sh
+   mkdir -p vendor
+   curl -L https://static.crates.io/crates/librespot-connect/librespot-connect-0.8.0.crate | tar xz -C vendor
+   ```
+
+4. Apply the changes of PR #1870 under `connect/src/` to
+   `vendor/librespot-connect-0.8.0/src/`. The PR is made against librespot's
+   development branch, so you may have to apply some parts by hand.
+5. Add this to the end of spotifyd's `Cargo.toml`:
+
+   ```toml
+   [patch.crates-io]
+   librespot-connect = { path = "vendor/librespot-connect-0.8.0" }
+   ```
+
+6. Build and install the binary outside the package manager's paths:
+
+   ```sh
+   cargo build --release
+   install -Dm755 target/release/spotifyd ~/.local/lib/vinyl-bar/spotifyd
+   ```
+
+7. Make the user service use it. Run `systemctl --user edit spotifyd` and add:
+
+   ```ini
+   [Service]
+   ExecStart=
+   ExecStart=%h/.local/lib/vinyl-bar/spotifyd --no-daemon
+   ```
+
+8. Run `systemctl --user restart spotifyd`. Then run
+   `vinyl-bar doctor --test-playback`. This starts music on your player. It
+   pauses again if nothing was playing before.
+
+Your distro does not update this binary. Check spotifyd and librespot releases
+from time to time. When a release has the fix, remove the drop-in with
+`systemctl --user revert spotifyd`.
+
+spotifyd is GPL-3.0. If you give a patched binary to other people, the GPL
+requires you to also give them its source and your changes.
 
 ## Waybar
 
-Vinyl Bar adds one icon to Waybar: `custom/vinyl`. It shows no text, only a
-record-player glyph (JetBrainsMono Nerd Font):
+Vinyl Bar adds one icon: `custom/vinyl`. The icon shows no text.
 
-| State | Glyph | Class | Colour |
-|---|---|---|---|
-| Playing | `U+F099A` | `playing` | `#FFFFFF` |
-| Paused, or nothing playing | `U+F0960` | `paused` | `#FFFFFF` |
-| Player off, or not logged in | `U+F0960` | `off` | `#FFFFFF` |
+| State | Glyph (JetBrainsMono Nerd Font) | CSS class |
+|---|---|---|
+| Playing | `U+F099A` (record player) | `playing` |
+| Paused, or nothing playing | `U+F0960` (disc player) | `paused` |
+| Player off, or not logged in | `U+F0960` (disc player) | `off` |
 
-Hover shows a tooltip: the title in bold, artist, album, and `1:23 / 3:45`
-(paused: `Paused · 1:23 / 3:45`). Otherwise it shows `Nothing playing`,
-`Player is not running` or `Not logged in`. If spotifyd is playing a song,
-the song is shown even when Vinyl Bar is not logged in.
+The tooltip shows the title, artist, album and `1:23 / 3:45`, or
+`Nothing playing`, `Player is not running` or `Not logged in`.
 
-**Install**
-
-1. In `~/.config/waybar/config`, put `"custom/vinyl"` first in `modules-right`
-   and copy the block from `contrib/waybar/vinyl-bar.jsonc`.
-2. In `~/.config/waybar/style.css`, add `#custom-vinyl` to your shared padding
-   list and `#custom-vinyl:hover` to your shared hover list, then paste
-   `contrib/waybar/vinyl-bar.css` after them.
+1. In `~/.config/waybar/config`, put `"custom/vinyl"` in `modules-right` and
+   copy the block from [contrib/waybar/vinyl-bar.jsonc](contrib/waybar/vinyl-bar.jsonc).
+2. In `~/.config/waybar/style.css`, paste
+   [contrib/waybar/vinyl-bar.css](contrib/waybar/vinyl-bar.css). Add
+   `#custom-vinyl` to your shared padding and hover rules if you have them.
 3. Reload Waybar: `pkill -SIGUSR2 waybar`.
 
-The icon is white in every state; its shape shows the state. Hover adds the glow.
+If Waybar cannot find `vinyl-bar`, use the full path (for example
+`/home/you/.local/bin/vinyl-bar`) in every line of the block.
 
+Waybar starts `vinyl-bar status` once per bar. It prints one JSON line when
+something changes and wakes on D-Bus events, not on a timer. With two monitors,
+the first helper takes the bar commands; if it stops, the second takes over
+within 5 s.
 
-**How it works**
-
-- Waybar starts `vinyl-bar status` once per bar. It prints one JSON line when
-  something changes. It wakes on player events (D-Bus), not on a timer.
-- While a song plays, the tooltip time moves once per second. It is counted
-  from the last known position, and the player is read again every 5 s, so a
-  seek shows up within 5 s.
-- Every 5 s it retries what is missing (player, D-Bus watch, control socket)
-  and checks for a new login. Every 30 s it reads the player again as a safety
-  net. It does not exit on player or D-Bus errors. It exits when Waybar closes
-  it (SIGTERM, or its output pipe closes). If it ever exits by itself, Waybar
-  starts it again after 5 s (`restart-interval`).
-- With two monitors Waybar starts two helpers. Both print; only the first owns
-  the control socket. If it exits, the other one takes over within 5 s.
-- Errors go to stderr, so they show up in Waybar's log. The same message is
-  printed at most once a minute.
-
-Test it without Spotify: `VINYL_BAR_FAKE=1 vinyl-bar status`
-(`VINYL_BAR_FAKE_STATE=paused|stopped|off` for the other states).
+Test the icon without Spotify: `VINYL_BAR_FAKE=1 vinyl-bar status`
+(`VINYL_BAR_FAKE_STATE=paused`, `stopped` or `off` for the other states).
 
 ## Touchpad controls
 
-| On the icon | Result |
+| On the bar icon | Result |
 |---|---|
-| Tap | Open / close the panel |
+| Tap | Open or close the panel |
 | Two-finger tap | Play / pause |
 | Two-finger swipe left / right | Previous / next song |
 | Two-finger swipe up / down | Volume +5 % / −5 % |
 | Middle click | Nothing |
 
-Waybar starts a new process for every scroll step, so one swipe can start
-dozens of `vinyl-bar ctl` commands. Each one only sends a word (`next`,
-`prev`, `toggle`, `play-pause`, `vol-up`, `vol-down`) to the helper over a
-UNIX socket (`$XDG_RUNTIME_DIR/vinyl-bar.sock`, mode 0600) and exits. The
-helper decides what to do:
+- One swipe changes one song: after a song change, more song events are
+  ignored for 1.0 s.
+- Volume events are ignored for 0.5 s after a song change, because a sideways
+  swipe often moves a little up or down.
+- Set `swipe_reverse` to swap previous and next.
 
-- **One swipe = one song.** After a song change, more song events are ignored
-  for 1.0 s.
-- **No volume jumps during a song swipe.** Volume events are ignored for 0.5 s
-  after a song change (a sideways swipe often drifts a little up or down).
-- Volume steps are 5 %. Steps that queue up are sent as one change.
-- `toggle` and `play-pause` both mean play / pause.
-- **`swipe_reverse`**: set `"swipe_reverse": true` in
-  `~/.config/vinyl-bar/settings.json` to swap previous and next (for example
-  with natural scrolling). It also swaps the Hyprland gesture.
+**Tune `smooth-scrolling-threshold`** (default 5 in the snippet). It sets how
+far you must scroll for one event, on both axes.
 
-If the helper is not running (no Waybar), `vinyl-bar ctl` does the action
-itself, with the same 1.0 s song lock kept in a file under a file lock. This
-path is slower because it has to load the player.
+1. Run Waybar with the debug log: `pkill waybar; VINYL_BAR_DEBUG=1 waybar`.
+   Each event prints a line such as `vinyl-bar status: next ignored at 1234.567`.
+2. A long up or down swipe should give about 3 to 6 volume steps. If you get
+   too many, raise the value (try 8, then 12). If swipes do nothing, lower it
+   (try 3).
+3. Change the value in the Waybar config and reload Waybar.
 
-**Tuning `smooth-scrolling-threshold`** (default in the snippet: 5)
+## Desktop setup
 
-This is how far you must scroll for one event, and both axes share it.
+### Hyprland
 
-- To see every event, run Waybar from a terminal with the debug log on:
-  `pkill waybar; VINYL_BAR_DEBUG=1 waybar`. Each event prints a line such as
-  `vinyl-bar status: next ignored at 1234.567`.
-- A short sideways swipe should give one song change (the lock hides extra
-  events, so this is easy).
-- A long up/down swipe should give about 3–6 volume steps. Too many steps:
-  raise the value (try 8, then 12). Swipes that do nothing: lower it (try 3).
-- Change it in the Waybar config and reload Waybar.
-
-## Hyprland gesture
-
-`contrib/hyprland/vinyl-bar.lua` adds a 4-finger swipe anywhere on the screen:
-left = previous song, right = next song. It runs `vinyl-bar ctl prev|next`,
-once per swipe, when your fingers lift.
-
-```lua
-hl.gesture({ fingers = 4, direction = "left",  action = function() hl.exec_cmd("vinyl-bar ctl prev") end })
-hl.gesture({ fingers = 4, direction = "right", action = function() hl.exec_cmd("vinyl-bar ctl next") end })
-```
-
-It uses 4 fingers because 3-finger left/right already switches workspaces.
-
-**Check that it does not clash** after adding it and reloading Hyprland:
-
-1. Run `hyprctl configerrors`. It must not show
-   `Gesture will be overshadowed by a previous gesture`. That error means
-   another gesture already uses 4 fingers sideways (or a 4-finger `swipe`) with
-   the same mods.
-2. Look for other 4-finger gestures: `grep -n "fingers *= *4" ~/.config/hypr/*.lua`.
-3. Try it: a 3-finger sideways swipe still switches workspaces and does not
-   change the song; a 4-finger sideways swipe changes the song and does not
-   switch workspaces.
-
-If Hyprland cannot find `vinyl-bar`, set the full path in the snippet
-(for example `os.getenv("HOME") .. "/.local/bin/vinyl-bar"`).
-
-## Panel
-
-`vinyl-bar toggle` opens the panel. Run it again to close it. `vinyl-bar panel`
-opens it, or brings the open panel forward. The panel starts on tap and exits
-when it closes. It does not install a service.
-
-### Look and windowing
-
-The panel uses GTK4, libadwaita and gtk4-layer-shell. Install the GTK4
-introspection data, PyGObject and pycairo too. The fonts are **Stack Sans Text**,
-**Stack Sans Headline**, **JetBrainsMono Nerd Font** and **Symbols Nerd Font**.
-Without them Pango uses fallback fonts, so the result will not match the mock-ups.
-
-The window is 420 × 600 logical pixels (the login view is shorter). Its fill is
-`rgba(20,20,25,0.70)`, with cream `#f0e8d8` text, a 20 px radius and a fine border.
-The cover label turns at 33⅓ rpm while playing and eases to a stop on pause.
-Search focus or scrolling a list makes Now Playing compact. Click the compact
-strip to expand it. Each tab keeps its page and scroll position while open.
-
-Blur is supplied by Hyprland, not GTK. For Hyprland's Lua config:
+**Blur.** Hyprland draws the blur, not GTK. Lua config:
 
 ```lua
 hl.layer_rule({
@@ -263,138 +372,258 @@ hl.layer_rule({
 })
 ```
 
-For the older hyprlang rule syntax with `match:namespace`:
+hyprlang config:
 
 ```ini
 layerrule = blur on, blur_popups on, ignore_alpha 0.2, match:namespace ^vinyl-bar$
 ```
 
-Do not match `vinyl-bar-catcher`: that surface is fully transparent and covers
-the screen only to catch outside clicks. The panel is on OVERLAY, the catcher on
-TOP. The panel takes EXCLUSIVE keyboard focus. The catcher consumes the closing
-click; it does not pass that click to another app. It uses a transparent texture
-so GTK sends a real buffer (an empty Gtk.Box is not enough to map a layer).
+Do not match `vinyl-bar-catcher`. That surface is fully transparent and only
+catches clicks outside the panel.
 
-At tap time the panel reads `hyprctl cursorpos` and `hyprctl -j monitors`. It
-centres over the pointer x, using monitor offsets, scale and rotation, and clamps
-15 px from the edges. Its bottom margin is **56 px**: Waybar bottom margin 10 +
-height 38 + gap 8. The layer's exclusive zone is **−1**, so those 56 px are measured
-from the screen edge, not added to Waybar's reserved zone. Check the real laptop's
-monitor scale and bar geometry before calling this positioning verified.
+**4-finger swipe.** [contrib/hyprland/vinyl-bar.lua](contrib/hyprland/vinyl-bar.lua)
+adds a 4-finger swipe anywhere on the screen: left = previous song, right =
+next song. It uses the Hyprland Lua config. It uses 4 fingers because a
+3-finger sideways swipe switches workspaces. After you add it:
 
-The application ID is `io.github.hippomasters.VinylBar`. A second toggle is sent
-to the open instance over the session bus. No socket or background panel service
-is needed. Production requires layer-shell. A plain-window fallback is available
-only when `VINYL_BAR_DEV_WINDOW=1` is set for development.
+1. Run `hyprctl configerrors`. It must not show
+   `Gesture will be overshadowed by a previous gesture`.
+2. Make sure that a 3-finger swipe still switches workspaces and a 4-finger
+   swipe changes the song.
 
-### Controls
+**Placement.** With `panel_anchor` set to `auto`, the panel opens above the
+pointer's x position, 15 px or more from the screen edges. `panel_margin`
+(default 56 px) is the distance from the bottom of the screen. The default
+fits a Waybar 38 px high with a 10 px bottom margin.
 
-- Seek by clicking or dragging the seek bar. Dragging sends one seek after a
-  short pause, not a request for every pixel.
-- Shuffle, Previous, Play/Pause, Next, and Repeat (off → all → one).
-- The heart adds or removes the song from Liked Songs.
-- The volume slider can be dragged. Scrolling it changes volume in 5 % steps.
-- Click the device chip to list devices and move playback to one.
-- Right-click or two-finger-tap a song for Add to queue, Like/Unlike,
-  Go to album, Go to artist and Open in Spotify. Long-press and Shift+F10/Menu
-  also open the menu. Play next is disabled, with an explanatory tooltip:
-  `add_to_queue` appends and cannot insert ahead of already queued songs.
-  The panel does not claim that an appended song will play next.
-- Library has Liked Songs, Playlists, saved Albums and Recently played. Album
-  and playlist tracks play with their context URI and the clicked song as an
-  offset. Liked Songs reads the remaining pages in a worker and submits the
-  remaining sequence as one URI playback request; Recently played uses its
-  returned sequence. The client contract has no supported Liked Songs context
-  URI. The fake test sends 248 URIs; this does **not** establish that Spotify
-  accepts more than 100 URIs, or all 977 tracks in the tested live library.
-  No verified request limit or continuation/chunking mechanism is implemented.
-  Treat large-library playback as unverified, not guaranteed continuous playback.
-- Search waits 250 ms after typing stops. It shows up to 5 items per group;
-  More opens a paged list with requests of 10. A picked song plays by itself;
-  spotifyd's autoplay can continue with related songs. Artist pages show albums,
-  not top tracks. Followed-playlist restrictions get a clear notice and a Play
-  button, rather than an empty list with no explanation.
-- Queue shows Now playing and Next up. Clicking an item attempts consecutive
-  Next commands in a worker; it does not replace the queue with a new context.
-  This is best-effort, not an atomic jump: external queue changes and Spotify's
-  command execution order can affect the target. A failure stops further skips
-  and is displayed; already completed skips are not undone.
-- The gear opens notices on/off, swipe direction, cover-cache size, cache Clear,
-  and Log out. Logging out needs a second click, deletes local account data
-  through `vinyl-bar logout`, then closes the panel. In-flight cover downloads cannot
-  recreate the deleted cache.
-- The small Spotify mark opens the current song or page in Spotify. Each item's
-  context menu has Open in Spotify too.
+### Sway
 
-Keyboard shortcuts:
+- The panel opens at the bottom right of the focused output. For a top bar, set
+  `panel_anchor` to `top-right` (or another anchor).
+- Sway does not blur. The glass is drawn without blur.
+- Example keys for `~/.config/sway/config`:
 
-| Key | Action |
-| --- | --- |
-| Space | Play / pause (not while typing in Search) |
-| Ctrl+Left / Ctrl+Right | Previous / next |
-| Left / Right | Seek −10 / +10 seconds (not while typing) |
-| Ctrl+F or `/` | Search |
-| Ctrl+1 / Ctrl+2 / Ctrl+3 | Library / Search / Queue |
-| Esc | Back one page, then close (also while typing in Search) |
+  ```
+  bindsym $mod+m exec vinyl-bar toggle
+  bindsym XF86AudioPlay exec vinyl-bar ctl play-pause
+  bindsym XF86AudioNext exec vinyl-bar ctl next
+  bindsym XF86AudioPrev exec vinyl-bar ctl prev
+  ```
 
-Song-change notices are off by default. When enabled, they use the desktop's
-`org.freedesktop.Notifications` service (for example swaync), with title, artist,
-album and a cached cover. No notice is sent just for opening the panel.
+### KDE Plasma and other layer-shell compositors
 
-### Network and covers
+- The panel opens at the bottom right of the output that the compositor
+  chooses. Use `panel_anchor` and `panel_margin` to move it next to your panel.
+- Add keyboard shortcuts in your desktop's settings for the commands in
+  [Without Waybar](#without-waybar).
+- Not tested on real hardware.
 
-Spotify calls and cover downloads run in worker threads. Results go back to GTK
-with `GLib.idle_add`. Superseded searches and stale cover results are dropped.
-Volume changes are coalesced. Rate limits pause playback polling and show a
-seconds countdown. Network errors do not discard the last known song.
+### GNOME and X11
 
-Covers live in `paths.covers_dir()` (`$XDG_CACHE_HOME/vinyl-bar/covers`). The
-cache is 50 MB by default, with oldest-used files removed first (mtime is updated
-on use). Settings can change the limit or clear the cache. File names are hashes
-of the cover URLs. Downloads have a timeout and a 5 MB image-size limit;
-real cover requests and every followed redirect must use HTTPS. No Spotify
-Authorization header is sent to image servers.
+GNOME and X11 have no layer-shell, so the panel opens as a normal window titled
+"Vinyl Bar". The window has no title bar and a fixed size of 420 × 600. Esc
+closes it, and it closes when it loses focus. On X11 the round corners need a
+compositing window manager. Not tested on real hardware.
 
-### Fake data, tests and screenshots
+To always use the window, set `panel_mode` to `window`.
 
-`VINYL_BAR_FAKE=1 vinyl-bar panel` runs without Spotify credentials or spotifyd.
-The panel uses `FakeSpotify` and `FakePlayer`. All fake data is invented,
-deterministic and in
-English. Fake covers are generated locally; they are not Spotify content.
+## Without Waybar
 
-`VINYL_BAR_FAKE_STATE` accepts `playing`, `paused`, `stopped`, `off`, `idle`,
-`phone`, `login`, `noconn`, `ratelimit` or `premium`. `VINYL_BAR_FAKE_DELAY` adds
-latency (seconds; default 0.03). Tests can inject any `errors.*` per method with
-`FakeSpotify.fail(method, error, times=None)`, and clear them with
-`clear_failures()`.
+Bind keys to these commands:
 
-Run tests from the repo:
+| Command | Action |
+|---|---|
+| `vinyl-bar toggle` | Open the panel, or close it if it is open |
+| `vinyl-bar panel` | Open the panel, or bring it to the front |
+| `vinyl-bar ctl play-pause` | Play / pause (`toggle` does the same) |
+| `vinyl-bar ctl next` / `prev` | Next / previous song |
+| `vinyl-bar ctl vol-up` / `vol-down` | Volume +5 % / −5 % |
 
-```sh
-python3 -m unittest discover -s tests -v
+Without Waybar, `vinyl-bar ctl` does the action itself. This is slower than
+with the bar helper, because it must load the player first. The 1.0 s song
+lock still applies.
+
+Hyprland (hyprlang) example:
+
+```ini
+bind = SUPER, M, exec, vinyl-bar toggle
+bind = , XF86AudioPlay, exec, vinyl-bar ctl play-pause
 ```
 
-Logic and fake-client tests do not need GTK. GTK tests are skipped if GTK or a
-display is absent. To exercise the rendered UI, run on a Wayland compositor with
-layer-shell (headless sway works), then run the same test command. On Debian the
-system `/usr/bin/python3` sees the apt-installed GI/Cairo modules; a separately
-installed Python may not.
+## The panel
 
-`tests/panel_screens.py SCENE OUT.png` captures a fake-data scene with `grim`.
-Scenes include `now-playing`, `library`, `search`, `queue`, `context-menu`,
-`error-player-off`, `error-login`, `settings`, `artist`, `devices`, `error-line`,
-`search-more` and `compact-scroll`. Use a 1920 × 1080 output. The helper crops
-non-full-screen scenes to the mock-ups' 900 × 720 frame. Set fake state `off` for
-`error-player-off` and `login` for `error-login`.
+- Seek: click or drag the seek bar.
+- Shuffle, Previous, Play/Pause, Next and Repeat (off → all → one). The heart
+  adds the song to Liked Songs or removes it.
+- Volume: drag the slider, or scroll on it for 5 % steps.
+- Devices: click the device name to list devices and move playback.
+- Song menu (right-click, two-finger tap, long press, Shift+F10 or Menu):
+  Add to queue, Like, Go to album, Go to artist, Open in Spotify. Play next is
+  off, because the Web API can only add songs to the end of the queue.
+- Library: Liked Songs, Playlists, Albums and Recently played.
+- Search: 5 results per group. **More** shows the full list.
+- Queue: click a song to skip to it. Vinyl Bar sends Next until it gets there.
+  If the queue changes at the same time, it can stop at another song.
+- Gear: song-change notices, swipe direction, cover cache size, clear the
+  cache, and log out.
+- The small Spotify mark opens the current song or page in Spotify.
 
-`dbus-run-session -- python3 tests/panel_process_probe.py` checks a real second
-process closing the first instance and, with `wtype`, Esc through the compositor.
-For an outside-click check, set `VINYL_BAR_TEST_POINTER` to a test helper that
-moves a virtual pointer to (100,100) on the 1920 × 1080 output and clicks. The
-pointer must stay connected between its move and click; separate short-lived
-`wlrctl` calls lose pointer focus on headless sway.
+| Key | Action |
+|---|---|
+| Space | Play / pause (not while you type in Search) |
+| Ctrl+Left / Ctrl+Right | Previous / next |
+| Left / Right | Seek −10 / +10 s (not while you type) |
+| Ctrl+F or `/` | Search |
+| Ctrl+1 / Ctrl+2 / Ctrl+3 | Library / Search / Queue |
+| Esc | Back one page, then close |
 
-`VINYL_BAR_TIMING=1` prints process-start to first-painted-frame time on stderr.
-This is a process cold-start measure, not a reboot-cold or real-laptop result.
-Real Spotify playback, Hyprland blur and fractional-scale placement still need
-host testing.
+Click outside the panel to close it. Tap the bar icon again to close it.
+
+## Settings
+
+The settings file is `~/.config/vinyl-bar/settings.json`. Vinyl Bar uses the
+default for each missing or bad value. The gear in the panel changes
+`notify_on_track_change`, `swipe_reverse` and `cover_cache_mb`.
+
+| Setting | Default | Values |
+|---|---|---|
+| `device_name` | `"Vinyl"` | The Spotify Connect name of your local player. Not empty. |
+| `mpris_bus_prefix` | `"auto"` | `"auto"`: spotifyd, then the official Spotify app, then any MPRIS player named like Spotify. Or a bus name prefix such as `"org.mpris.MediaPlayer2.spotify"`. |
+| `notify_on_track_change` | `false` | `true` shows a desktop notice when the song changes. |
+| `swipe_reverse` | `false` | `true` swaps previous and next for swipes and the Hyprland gesture. |
+| `cover_cache_mb` | `50` | Cover cache size in MB, more than 0. The gear offers 25, 50, 100 and 200. |
+| `vinyl_env_path` | `null` | Path to a `.env` file for a plain `vinyl-bar login`. |
+| `panel_mode` | `"auto"` | `"auto"` (layer panel if possible, else a window), `"layer"`, `"window"`. |
+| `panel_anchor` | `"auto"` | `"auto"`, `"bottom-right"`, `"bottom-left"`, `"top-right"`, `"top-left"`, `"bottom-center"`, `"top-center"`. |
+| `panel_margin` | `56` | Distance in px from the bottom (or top, for top anchors) of the screen, 0 to 1000. |
+
+Example:
+
+```json
+{
+  "device_name": "Vinyl",
+  "panel_anchor": "top-right",
+  "panel_margin": 48
+}
+```
+
+The panel reads the file each time it opens. Restart Waybar after you change
+`device_name` or `mpris_bus_prefix`, so the bar helper reads them again.
+
+## vinyl-bar doctor
+
+```sh
+vinyl-bar doctor
+vinyl-bar doctor --test-playback
+```
+
+The doctor prints one line per check: ✓ pass, ✗ fail, – not checked. A `Fix:`
+line follows each ✗. It checks:
+
+- Python, PyGObject, GTK 4, libadwaita and gtk4-layer-shell;
+- Wayland or X11, and the desktop;
+- login, the connection to Spotify and the device named `device_name`;
+- the MPRIS player, the spotifyd version and Waybar.
+
+`--test-playback` also tests a single-song play. This starts music on your
+player.
+
+The exit code is 0 when these pass: Python 3.11+, PyGObject, GTK 4, libadwaita,
+login and Spotify connection. Other ✗ lines do not change the exit code.
+
+## Troubleshooting
+
+Run `vinyl-bar doctor` first.
+
+| Problem | Fix |
+|---|---|
+| `Port 3000 is busy` during login | Close the program that uses port 3000, then run the login again. |
+| Spotify's page shows a redirect URI error | Add `http://127.0.0.1:3000/callback` to your Spotify app exactly. |
+| `Not logged in` | Run `vinyl-bar login`. |
+| `Spotify Premium is required` | Playback control needs Premium. |
+| `Laptop player not found, try again in a few seconds` | Start your player. Make sure that its Connect name is the same as `device_name`. The doctor lists the devices that Spotify sees. |
+| `Player is not running` / `spotifyd is stopped.` | Start your player: `systemctl --user start spotifyd`, or open the Spotify app. v0.2 shows the spotifyd text and button for other players too. |
+| "This player can't start single songs; playing from the album instead." | Normal on stock spotifyd. See [Single songs on stock spotifyd](#single-songs-on-stock-spotifyd). |
+| `Spotify is not answering. Try again in a moment.` | Spotify's servers failed. When your local player is the active device, play, pause, next, previous, seek and volume still work over MPRIS. |
+| `Too many requests, try again in N s` | Wait. The panel counts down. |
+| A followed playlist shows no songs | In Development Mode, Spotify shows only the songs of playlists you own or collaborate on. Use **Play** on the playlist. |
+| The panel opens as a window on Hyprland, Sway or KDE | gtk4-layer-shell is missing or not usable. Check the doctor line for gtk4-layer-shell. |
+| The bar icon does not show | Waybar cannot find `vinyl-bar`. Use the full path in the Waybar block. Look in Waybar's output for errors. |
+| The icon shows a box, or the fonts look wrong | Install JetBrainsMono Nerd Font and Symbols Nerd Font. |
+| A swipe skips too many songs or changes volume too much | Tune `smooth-scrolling-threshold`. See [Touchpad controls](#touchpad-controls). |
+| The 4-finger gesture does nothing | Run `hyprctl configerrors`. Another gesture may use 4 fingers sideways. |
+
+## Privacy and data files
+
+Vinyl Bar connects only to Spotify (`accounts.spotify.com`, `api.spotify.com`)
+and to the HTTPS image servers that Spotify gives for cover art. It sends no
+other data.
+
+| File | Content |
+|---|---|
+| `~/.config/vinyl-bar/credentials.json` | Client ID, client secret, redirect URI and tokens. Mode 0600, folder 0700. |
+| `~/.config/vinyl-bar/settings.json` | Settings. No secrets. |
+| `~/.cache/vinyl-bar/covers/` | Cover art cache. |
+| `$XDG_RUNTIME_DIR/vinyl-bar.sock` | Control socket of the bar helper. Mode 0600. |
+
+`XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR` are used when set.
+Vinyl Bar does not print or log tokens.
+
+The client secret and the refresh token are stored as plain JSON. Do not put
+`~/.config/vinyl-bar` in a dotfiles repository or a backup that is not
+encrypted.
+
+`vinyl-bar logout` (or **Log out** in the gear) deletes `credentials.json` and the
+whole cache folder. It keeps the settings, an empty lock file and any `.env`
+file you imported from. It does not remove access on Spotify's side: to do
+that, remove the app under **Manage apps** in your Spotify account.
+
+## Uninstall
+
+1. Run `vinyl-bar logout`.
+2. Remove the app:
+   - `make install`: `make uninstall PREFIX=$HOME/.local` (the same `PREFIX`).
+   - pip: `rm -r ~/.local/share/vinyl-bar-venv`.
+   - Arch package: `sudo pacman -R vinyl-bar-git`.
+3. Remove the settings: `rm -r ~/.config/vinyl-bar`.
+4. Remove the Waybar block, the CSS and the Hyprland or Sway lines that you
+   added.
+5. Optional: remove the app at <https://developer.spotify.com/dashboard> and
+   under **Manage apps** in your Spotify account.
+
+## Development
+
+```sh
+make test
+```
+
+`make test` runs `python3 -m unittest discover -s tests -v`. Tests that need GTK
+and a display skip themselves when there is none. To run them, start a Wayland
+compositor with layer-shell first (headless Sway works).
+
+`VINYL_BAR_FAKE=1 vinyl-bar panel` runs the panel with invented data and no
+Spotify account.
+
+CI (GitHub Actions) runs on Arch, Debian trixie and Fedora containers. Each job
+runs the tests, the GUI tests under headless Sway, `make install`, a pip install
+and, on Arch, a PKGBUILD build. See
+[packaging/DEPENDENCIES.md](packaging/DEPENDENCIES.md).
+
+Developer notes: [docs/dev/DEVELOPMENT.md](docs/dev/DEVELOPMENT.md) (fake data,
+screenshots, panel internals) and [docs/dev/INTERFACE.md](docs/dev/INTERFACE.md)
+(module interfaces). Changes: [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+Public domain: [The Unlicense](LICENSE). Anyone may use, copy, change, sell or
+share this code for any purpose, with no conditions.
+
+This covers the Vinyl Bar code in this repository only. The repository contains
+no third-party code, fonts or binaries. The screenshots in `docs/images/` show
+only Vinyl Bar and invented data. Runtime dependencies are used, not bundled,
+and keep their own licenses. spotifyd (GPL-3.0) is a separate program. If you
+share a patched spotifyd binary, the GPL requires you to share its source and
+patch too. See [THIRD-PARTY.md](THIRD-PARTY.md).
+
+"Spotify" is a trademark of Spotify AB. Vinyl Bar is not made or endorsed by
+Spotify.

@@ -1,0 +1,86 @@
+# Changelog
+
+## 0.2.0 (not released)
+
+Vinyl Bar now runs on more desktops and players, not only Hyprland with a
+patched spotifyd.
+
+### Added
+
+- Window mode: if gtk4-layer-shell is not usable (GNOME, X11, or the library is
+  missing), the panel opens as a normal 420 × 600 window. Esc or focus loss
+  closes it.
+- Settings `panel_mode`, `panel_anchor` and `panel_margin`. On Sway the panel
+  opens on the focused output. Other layer-shell compositors use a fixed
+  corner.
+- Setting `mpris_bus_prefix`. With `auto`, Vinyl Bar finds spotifyd, then the
+  official Spotify app, then any MPRIS player named like Spotify.
+- `vinyl-bar doctor [--test-playback]`: checks the setup and prints one fix
+  per problem.
+- Stock spotifyd fallback: if the player refuses a single song (403
+  "Restriction violated"), Vinyl Bar plays the song inside its album.
+- The panel sends play/pause, next, previous, seek and volume to the local
+  player over MPRIS first, when that player is the active device.
+- Install with `make install`, pip (`pyproject.toml`) or the Arch PKGBUILD
+  (`vinyl-bar-git`).
+- CI on GitHub Actions: Arch, Debian trixie and Fedora, with GUI tests under
+  headless Sway and a PKGBUILD build on Arch.
+- `THIRD-PARTY.md` and this changelog.
+
+### Changed
+
+- Python 3.11 or newer is enough.
+- HTTP 500/502/503/504 errors now show "Spotify is not answering. Try again in a
+  moment." Reads and safe commands are retried once after 1 s.
+- Open in Spotify closes the panel after the link opens and explains failures.
+- `VINYL_BAR_DEV_WINDOW` is removed. Window mode is now a normal fallback.
+- Developer documents moved to `docs/dev/`.
+
+### Fixed
+
+- Open in Spotify crashed the panel on Hyprland (Wayland protocol error 71).
+  The link now opens without a parent window.
+- The panel could not pause while Spotify's servers returned 5xx errors.
+- In window mode, a click on the bar icon could close the panel and then open
+  it again.
+
+### Verified on real hardware
+
+Arch Linux, Hyprland, Waybar, Spotify Premium:
+
+- `vinyl-bar doctor` passes.
+- With stock spotifyd 0.4.2, a single song falls back to its album and plays the
+  right song.
+- A song from Liked Songs plays inside Liked Songs, and Next follows the Liked
+  order.
+- MPRIS seek, volume and pause work on spotifyd.
+
+Not verified on real hardware: the official Spotify client, Sway, KDE Plasma,
+GNOME window mode, X11.
+
+### Known limits
+
+- When the player is off, the panel says "spotifyd is stopped." and shows the
+  start button, also for other players.
+- The fallback info line is cut off at the panel width.
+
+## 0.1.0 (8 December 2026)
+
+First working version, for Hyprland, Waybar and spotifyd.
+
+- Waybar module `custom/vinyl`: one glyph, a tooltip with the song and time,
+  updates from MPRIS events.
+- Touchpad controls on the icon: tap opens the panel, two-finger tap plays or
+  pauses, two-finger swipes change the song (one per second) and the volume.
+- `vinyl-bar ctl` sends commands to the bar helper over a private UNIX socket.
+- Hyprland 4-finger swipe gesture for previous and next song.
+- GTK 4 glass panel on a layer surface: Now Playing, Library, Search, Queue,
+  devices, song menu, keyboard shortcuts and settings.
+- Liked Songs plays as Spotify's Liked Songs context.
+- Login with your own Spotify app (Authorization Code, or PKCE without a
+  secret). `vinyl-bar logout` deletes the local credentials and cache.
+- Cover art cache with a size limit.
+- Private file handling for credentials, locks and the socket; HTTPS-only cover
+  downloads; escaped song titles in notifications.
+- Fake Spotify data for tests and screenshots (`VINYL_BAR_FAKE=1`).
+- Released into the public domain (The Unlicense).

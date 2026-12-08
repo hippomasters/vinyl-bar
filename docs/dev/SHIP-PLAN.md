@@ -1,8 +1,8 @@
 # Ship plan v0.2 — make Vinyl Bar usable by others
 
-Owner decision (8 Dec 2026): "make it shippable and make it work for everyone to an extent possible." License: The Unlicense (public domain). Keep the approved look and all current behaviour on the owner's setup (Arch + Hyprland + Waybar + patched spotifyd) unchanged unless a row below says otherwise.
+Decision (8 Dec 2026): "make it shippable and make it work for everyone to an extent possible." License: The Unlicense (public domain). Keep the approved look and all current behaviour on the reference setup (Arch + Hyprland + Waybar + patched spotifyd) unchanged unless a row below says otherwise.
 
-## Facts this plan relies on (verified 8 Dec 2026 on the owner's laptop)
+## Facts this plan relies on (verified 8 Dec 2026 on real hardware)
 - Stock spotifyd 0.4.2 rejects Web API plays that use `uris` with 403 `Player command failed: Restriction violated` (librespot bug, fixed by unmerged librespot PR #1870). Context plays (`context_uri` album/playlist/`spotify:user:<id>:collection` + `offset`) work on stock spotifyd.
 - Liked Songs context `spotify:user:<id>:collection` + offset uri plays correctly and `next` follows Liked order.
 - The Web API controls any Spotify Connect device (official Spotify app, spotifyd, librespot, phones, speakers).
@@ -20,7 +20,7 @@ Owner decision (8 Dec 2026): "make it shippable and make it work for everyone to
 ### B. `ship-panel` — run on more desktops (owns panel/ except controller.py; panel tests)
 1. **Window mode.** If layer-shell is not usable (GNOME, X11, or `panel_mode = "window"`), open a normal undecorated, non-resizable 420×600 window instead of exiting, titled "Vinyl Bar", same look, Esc closes, closes on focus loss. Remove the "dev only" wording; it is a supported fallback.
 2. **Placement.** `panel_anchor = "auto"`: Hyprland -> current cursor maths; Sway -> `swaymsg -t get_outputs` focused output, anchor bottom-right; other layer-shell compositors -> bottom-right. Explicit anchors override. Top anchors use `panel_margin` from the top (for top bars). Keep the 15 px edge clamp.
-3. Keep the approved look pixel-identical in layer mode. Screenshot window mode and a top-anchored panel into `/workspace/hermes/spotify-menu/build-screens/v0.2/`.
+3. Keep the approved look pixel-identical in layer mode. Screenshot window mode and a top-anchored panel (now in `docs/images/`).
 
 ### C. `ship-pack` — install anywhere, CI (owns pyproject.toml, Makefile, packaging/, .github/, tests/test_packaging.py; may add `vinyl_bar/data/` only for non-code files)
 1. `pyproject.toml` (setuptools, no compiled code, `requires-python >= 3.11`, deps: `requests`; PyGObject documented as a system package, not a pip dep), console entry point `vinyl-bar = vinyl_bar.cli:main`, package data (`panel/style.css`, contrib files).
@@ -33,7 +33,7 @@ Owner decision (8 Dec 2026): "make it shippable and make it work for everyone to
 User-facing README (what it is, screenshots, requirements matrix by desktop, Spotify developer app setup with screenshots-free steps, player choices incl. stock spotifyd limits and how to build the patched one, install per distro, Waybar/Hyprland/Sway/KDE snippets, no-Waybar keybinds, troubleshooting via `vinyl-bar doctor`, uninstall), `THIRD-PARTY.md` (runtime deps and their licenses, Spotify trademark note), `CHANGELOG.md`, move internal build docs to `docs/dev/` and remove owner-specific paths and IDs, tag `v0.2.0` + GitHub release.
 
 ## Rules for every agent
-- Sandbox only; never touch the owner's host. Never push. Commit on your branch with author `Aditya Gadwal <237522030+hippomasters@users.noreply.github.com>` (already the git config).
+- Sandbox only; never touch the real host. Never push. Commit on your branch with the repository's configured author.
 - Test first. Full suite command: `XDG_RUNTIME_DIR=/tmp/xdg-rt WAYLAND_DISPLAY=wayland-1 PYTHONPATH=/usr/lib/python3/dist-packages:$PWD dbus-run-session -- /usr/bin/python3 -m unittest discover -s tests -q` (start headless sway first if it is not running).
 - No new runtime dependencies beyond what is listed. Plain short English in UI strings and docs.
 - Use native read/write/patch tools for edits; avoid `python -c`/heredoc shell edits (they trigger approval prompts).
