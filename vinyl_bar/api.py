@@ -564,10 +564,11 @@ class SpotifyClient:
         self._command("PUT", "/me/player/play", {"device_id": device_id}, retry=True)
 
     def next(self, device_id: str | None = None) -> None:
-        self._command("POST", "/me/player/next", {"device_id": device_id}, retry=True)
+        # Never retried: a 5xx can come after Spotify already skipped.
+        self._command("POST", "/me/player/next", {"device_id": device_id})
 
     def previous(self, device_id: str | None = None) -> None:
-        self._command("POST", "/me/player/previous", {"device_id": device_id}, retry=True)
+        self._command("POST", "/me/player/previous", {"device_id": device_id})
 
     def seek(self, ms: int, device_id: str | None = None) -> None:
         self._command("PUT", "/me/player/seek",

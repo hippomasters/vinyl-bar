@@ -785,8 +785,6 @@ class ServerErrorTests(Base):
         cases = [
             (lambda c: c.pause(device_id="dv"), "/me/player/pause"),
             (lambda c: c.resume(device_id="dv"), "/me/player/play"),
-            (lambda c: c.next(device_id="dv"), "/me/player/next"),
-            (lambda c: c.previous(device_id="dv"), "/me/player/previous"),
             (lambda c: c.seek(1000, device_id="dv"), "/me/player/seek"),
             (lambda c: c.set_volume(30, device_id="dv"), "/me/player/volume"),
         ]
@@ -796,6 +794,17 @@ class ServerErrorTests(Base):
                 fn(c)
                 self.assertEqual([self.call(i)[1] for i in range(2)], [path, path])
                 self.assertEqual(self.sleeps, [api.SERVER_RETRY_DELAY_S])
+
+    def test_next_and_previous_are_never_retried(self):
+        # A 5xx may come after Spotify already skipped; a retry would skip twice.
+        for fn, path in ((lambda c: c.next(device_id="dv"), "/me/player/next"),
+                         (lambda c: c.previous(device_id="dv"), "/me/player/previous")):
+            with self.subTest(path=path):
+                c = self.client(bad_gateway(502), make_response(204))
+                with self.assertRaises(api.ServerUnavailable):
+                    fn(c)
+                self.assertEqual(len(self.http.calls), 1)
+                self.assertEqual(self.sleeps, [])
 
     def test_play_and_queue_are_never_retried(self):
         cases = [
