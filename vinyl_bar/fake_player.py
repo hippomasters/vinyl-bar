@@ -16,6 +16,11 @@ from vinyl_bar.models import LocalState
 
 MPRIS_NAME = "org.mpris.MediaPlayer2.spotifyd.instance4242"
 
+# Same invented song as the mock-ups.
+DEMO = LocalState(status="Playing", title="Paper Lanterns", artist="Juniper Vale",
+                  album="Low Tide Hours", length_us=225_000_000, position_us=83_000_000,
+                  volume=0.6)
+
 
 class FakePlayer:
     def __init__(self, state: LocalState | None = None, running: bool | None = None):
@@ -26,6 +31,18 @@ class FakePlayer:
         self.calls: list[tuple] = []
         # method name -> exception to raise, e.g. fail["next"] = PlayerNotRunning()
         self.fail: dict[str, BaseException] = {}
+
+    @classmethod
+    def from_env(cls, env=None) -> "FakePlayer":
+        """Demo player for VINYL_BAR_FAKE=1. VINYL_BAR_FAKE_STATE picks
+        playing (default), paused, stopped or off."""
+        import os
+        name = (env if env is not None else os.environ).get("VINYL_BAR_FAKE_STATE", "playing")
+        if name == "off":
+            return cls(LocalState(status="Off"))
+        if name == "stopped":
+            return cls(LocalState(status="Stopped", volume=0.6))
+        return cls(dataclasses.replace(DEMO, status="Paused" if name == "paused" else "Playing"))
 
     # --- test helpers -------------------------------------------------
     def set_state(self, state: LocalState, running: bool | None = None, notify: bool = True) -> None:

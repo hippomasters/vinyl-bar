@@ -74,6 +74,14 @@ class FakePlayerTest(unittest.TestCase):
         with self.assertRaises(errors.PlayerNotRunning):
             p.next()
 
+    def test_from_env(self):
+        self.assertEqual(FakePlayer.from_env({}).state().status, "Playing")
+        self.assertEqual(FakePlayer.from_env({}).state().title, "Paper Lanterns")
+        for name, status in (("paused", "Paused"), ("stopped", "Stopped"), ("off", "Off")):
+            p = FakePlayer.from_env({"VINYL_BAR_FAKE_STATE": name})
+            self.assertEqual(p.state().status, status)
+        self.assertFalse(FakePlayer.from_env({"VINYL_BAR_FAKE_STATE": "off"}).spotifyd_running())
+
     def test_start_spotifyd(self):
         p = FakePlayer()
         p.start_spotifyd()
