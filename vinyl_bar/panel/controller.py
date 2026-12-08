@@ -15,6 +15,9 @@ POLL_MS = 1500
 TICK_MS = 250
 VOLUME_DEBOUNCE_MS = 150
 REFRESH_AFTER_ACTION_MS = 450
+# After a local (MPRIS) play/pause, how long to wait for the player to report
+# the new status before also sending the Web API command.
+LOCAL_VERIFY_S = 1.0
 
 # Shown once per panel when the player refuses single-song plays (stock
 # spotifyd) and the song is played from its album / its list instead.
@@ -263,11 +266,17 @@ class Controller:
                     and dev.name.strip().casefold() == self.settings.device_name.strip().casefold())
 
     def _local_first(self, local_name: str, local_args: tuple, fn, *args,
-                     need_active: bool = False, **kwargs) -> None:
+                     need_active: bool = False, expect_status: str | None = None,
+                     **kwargs) -> None:
         """Do a playback command over the local player (MPRIS) when the
         configured device is the active one and its MPRIS player is present;
         otherwise, or if MPRIS fails, over the Web API on the displayed device.
-        Local control keeps working when Spotify's servers do not answer."""
+        Local control keeps working when Spotify's servers do not answer.
+
+        expect_status ("Playing"/"Paused"): after the local command, check the
+        local player reaches that status within LOCAL_VERIFY_S; if it does not
+        (seen once on spotifyd: a local Pause was ignored), send the Web API
+        command too."""
         local = getattr(self.player, local_name, None) if self._local_target() else None
         name = (self.state.device.name if self.state and self.state.device
                 else self.settings.device_name)
@@ -275,10 +284,24 @@ class Controller:
         # player other than spotifyd's only if it plays this song.
         track = self.state.track.uri if self.state and self.state.track else None
 
+        def verified() -> bool:
+            if expect_status is None:
+                return True
+            deadline = time.monotonic() + LOCAL_VERIFY_S
+            while True:
+                try:
+                    if self.player.state().status == expect_status:
+                        return True
+                except Exception:  # noqa: BLE001 - cannot read: trust the Web API instead
+                    return False
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(0.1)
+
         def run():
             if local is not None:
                 try:
-                    if local(*local_args, expect_track=track):
+                    if local(*local_args, expect_track=track) and verified():
                         return None
                 except Exception:  # noqa: BLE001 - any local failure: use the Web API
                     pass
@@ -299,10 +322,12 @@ class Controller:
             return
         if st.is_playing:
             self._optimistic(is_playing=False)
-            self._local_first("local_command", ("Pause",), self.client.pause)
+            self._local_first("local_command", ("Pause",), self.client.pause,
+                              expect_status="Paused")
         else:
             self._optimistic(is_playing=True)
-            self._local_first("local_command", ("Play",), self.client.resume)
+            self._local_first("local_command", ("Play",), self.client.resume,
+                              expect_status="Playing")
 
     def _start_on_vinyl(self):
         dev = self.client.ensure_vinyl_device(self.settings)

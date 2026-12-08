@@ -159,6 +159,35 @@ class LocalFirstTest(unittest.TestCase):
         self.assertEqual(self.local_calls(player), ["seek", "volume"])
         self.assertEqual(self.web_calls(sp), [])
 
+    def test_ignored_local_pause_is_sent_over_the_web_api_too(self):
+        # Seen once on real spotifyd: MPRIS Pause returned OK but audio kept
+        # playing. The controller checks the local status and falls back.
+        from vinyl_bar.panel import controller as ctl_mod
+
+        sp = FakeSpotify(scenario="playing")
+        player = FakePlayer(DEMO_LOCAL)
+        player.local_mpris = True
+        ctl, sp, infos, problems = make(sp, player)
+        real_local = player.local_command
+
+        def ignored(method, expect_track=None):
+            ok = real_local(method, expect_track=expect_track)
+            player.set_state(replace(player.state(), status="Playing"), notify=False)
+            return ok
+
+        player.local_command = ignored
+        with patch.object(ctl_mod, "LOCAL_VERIFY_S", 0.2):
+            ctl.play_pause()
+        self.assertEqual(problems, [])
+        self.assertIn("pause", [c[0] for c in sp.calls])
+        self.assertFalse(sp.playback_state().is_playing)
+
+    def test_honoured_local_pause_does_not_call_the_web_api(self):
+        ctl, sp, player, problems = self.make()
+        ctl.play_pause()
+        self.assertEqual(self.local_calls(player), ["Pause"])
+        self.assertEqual(self.web_calls(sp), [])
+
     def test_no_mpris_falls_back_to_web_and_shows_friendly_error(self):
         ctl, sp, player, problems = self.make(local=False)
         ctl.play_pause()
