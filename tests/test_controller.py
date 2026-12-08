@@ -229,6 +229,76 @@ class LocalFirstTest(unittest.TestCase):
             self.assertIn(m, names)
 
 
+class InactiveDeviceSettingsTest(unittest.TestCase):
+    """Field bug: right after spotifyd starts, its device is listed but not
+    active, and PUT /me/player/shuffle with its device_id returned HTTP 502.
+    Shuffle, repeat and volume on a device that is not active are not sent;
+    the panel says "Start a song first" instead of "Spotify is not answering"."""
+
+    def setUp(self):
+        p = patch.object(Controller, "refresh_soon")
+        p.start()
+        self.addCleanup(p.stop)
+        self.sp = FakeSpotify()
+        self.ctl, self.sp, self.infos, self.problems = make(self.sp)
+        self.ctl._confirmed_state = self.ctl.state  # as after a poll
+        from vinyl_bar.api import ServerUnavailable
+        for m in ("set_shuffle", "set_repeat", "set_volume"):
+            self.sp.fail(m, ServerUnavailable(502, "Bad gateway"), times=99)
+
+    def sent(self):
+        return [c[0] for c in self.sp.calls if c[0] in ("set_shuffle", "set_repeat", "set_volume")]
+
+    def shown_inactive(self):
+        st = self.ctl.state
+        self.ctl.state = replace(st, device=replace(st.device, is_active=False))
+        return self.ctl.state
+
+    def server_inactive(self):
+        self.sp._devices = [replace(d, is_active=False) for d in self.sp._devices]
+
+    def check_told(self, before):
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(self.problems, [])
+        self.assertEqual(self.infos, ["Start a song first"])
+        self.assertEqual((self.ctl.state.shuffle, self.ctl.state.repeat), before)
+
+    def test_displayed_inactive_device(self):
+        st = self.shown_inactive()
+        before = (st.shuffle, st.repeat)
+        self.ctl.toggle_shuffle()
+        self.ctl.cycle_repeat()
+        self.ctl.set_volume(20)
+        self.ctl._send_volume()
+        self.assertEqual(self.ctl.volume(), st.device.volume_percent)
+        self.infos[:] = self.infos[:1]  # told each time; one is enough to check
+        self.check_told(before)
+
+    def test_device_went_inactive_on_the_server(self):
+        st = self.ctl.state
+        before = (st.shuffle, st.repeat)
+        self.server_inactive()
+        self.ctl.toggle_shuffle()
+        self.check_told(before)
+        self.infos.clear()
+        self.ctl.cycle_repeat()
+        self.check_told(before)
+
+    def test_volume_when_server_says_inactive(self):
+        self.server_inactive()
+        self.ctl.set_volume(20)
+        self.ctl._send_volume()
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(self.problems, [])
+        self.assertEqual(self.infos, ["Start a song first"])
+
+    def test_active_device_still_sends(self):
+        self.sp.clear_failures()
+        self.ctl.toggle_shuffle()
+        self.assertEqual(self.sent(), ["set_shuffle"])
+        self.assertEqual(self.infos, [])
+
+
 class OffHintTest(unittest.TestCase):
     def poll(self, player):
         ctl = Controller(FakeSpotify(scenario="idle"), player, Settings(), ImmediateTasks())

@@ -24,6 +24,16 @@ FALLBACK_LIST_INFO = "This player can't start single songs; playing from the lis
 # start button (`systemctl --user start spotifyd`).
 OFF_HINT_SPOTIFYD = ("spotifyd is stopped.", True)
 OFF_HINT_OTHER = ("Start your Spotify player.", False)
+# Shuffle, repeat and volume need an active device: Spotify answers them with
+# 5xx/404 for a device that is listed but idle (e.g. spotifyd just started).
+START_A_SONG_FIRST = "Start a song first"
+
+
+class NeedsActiveDevice(errors.VinylBarError):
+    """The target device is listed but not active; nothing was sent."""
+
+    def __init__(self):
+        super().__init__(START_A_SONG_FIRST)
 
 
 class Controller:
@@ -183,6 +193,9 @@ class Controller:
     # ---- errors ------------------------------------------------------------
     def handle_error(self, e: Exception, from_poll: bool = False) -> None:
         kind = logic.error_kind(e)
+        if isinstance(e, NeedsActiveDevice):
+            self.emit("info", e.user_message)
+            return
         if kind == "login":
             self._set_mode("login")
             return
@@ -223,7 +236,7 @@ class Controller:
 
         self.tasks.run(fn, *args, done=ok, fail=fail, **kwargs)
 
-    def _device_act(self, fn, *args, **kwargs) -> None:
+    def _device_act(self, fn, *args, need_active: bool = False, **kwargs) -> None:
         # Capture the displayed selection on GTK's thread, but resolve its name
         # afresh in the worker. Never send an implicit account-active command.
         name = (self.state.device.name if self.state and self.state.device
@@ -231,9 +244,16 @@ class Controller:
 
         def run():
             dev = self.client.find_device(name)
+            if need_active and not dev.is_active:
+                raise NeedsActiveDevice()
             return fn(*args, device_id=dev.id)
 
         self._act(run, **kwargs)
+
+    def _shown_inactive(self) -> bool:
+        """GTK thread: the displayed device is listed but not active."""
+        st = self.state
+        return st is not None and st.device is not None and not st.device.is_active
 
     def _local_target(self) -> bool:
         """GTK thread: is the displayed, active device the configured local one?"""
@@ -242,7 +262,8 @@ class Controller:
         return bool(dev is not None and dev.is_active
                     and dev.name.strip().casefold() == self.settings.device_name.strip().casefold())
 
-    def _local_first(self, local_name: str, local_args: tuple, fn, *args, **kwargs) -> None:
+    def _local_first(self, local_name: str, local_args: tuple, fn, *args,
+                     need_active: bool = False, **kwargs) -> None:
         """Do a playback command over the local player (MPRIS) when the
         configured device is the active one and its MPRIS player is present;
         otherwise, or if MPRIS fails, over the Web API on the displayed device.
@@ -262,6 +283,8 @@ class Controller:
                 except Exception:  # noqa: BLE001 - any local failure: use the Web API
                     pass
             dev = self.client.find_device(name)
+            if need_active and not dev.is_active:
+                raise NeedsActiveDevice()
             return fn(*args, device_id=dev.id)
 
         self._act(run, **kwargs)
@@ -314,17 +337,23 @@ class Controller:
         st = self.state
         if st is None:
             return
+        if self._shown_inactive():
+            self.emit("info", START_A_SONG_FIRST)
+            return
         new = not st.shuffle
         self._optimistic(shuffle=new)
-        self._device_act(self.client.set_shuffle, new)
+        self._device_act(self.client.set_shuffle, new, need_active=True)
 
     def cycle_repeat(self) -> None:
         st = self.state
         if st is None:
             return
+        if self._shown_inactive():
+            self.emit("info", START_A_SONG_FIRST)
+            return
         new = logic.next_repeat(st.repeat)
         self._optimistic(repeat=new)
-        self._device_act(self.client.set_repeat, new)
+        self._device_act(self.client.set_repeat, new, need_active=True)
 
     def toggle_like(self) -> None:
         st = self.state
@@ -355,6 +384,9 @@ class Controller:
     def set_volume(self, pct: int) -> None:
         st = self.state
         pct = max(0, min(100, int(pct)))
+        if self._shown_inactive():
+            self.emit("info", START_A_SONG_FIRST)
+            return
         if st is not None and st.device is not None:
             self._optimistic(device=replace(st.device, volume_percent=pct))
         self._vol_pending = pct
@@ -366,7 +398,7 @@ class Controller:
         pct, self._vol_pending = self._vol_pending, None
         if pct is not None:
             self._local_first("local_set_volume", (pct,), self.client.set_volume, pct,
-                              refresh=False, key="volume")
+                              need_active=True, refresh=False, key="volume")
         return GLib.SOURCE_REMOVE
 
     def volume(self) -> int | None:

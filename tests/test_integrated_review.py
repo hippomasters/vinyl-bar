@@ -123,8 +123,9 @@ class DeviceIntegrationTest(unittest.TestCase):
                     {'id': 'fresh-vinyl', 'name': 'Vinyl', 'is_active': True}]}), make_response(204)])
                 ctl = Controller(SpotifyClient(FakeSession(http)), None, Settings(), ImmediateTasks())
                 ctl.mode = 'normal'
+                # The /me/player device is the active one while it plays.
                 ctl.state = PlaybackState(True, Track('t', 'spotify:track:t', 'T', duration_ms=1000),
-                                          device=Device('old-id', 'Vinyl'))
+                                          device=Device('old-id', 'Vinyl', is_active=True))
                 ctl._track_uri = ctl.state.track.uri
                 problems = []
                 ctl.on('error', problems.append)
