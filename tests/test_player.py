@@ -232,6 +232,21 @@ class StateTests(unittest.TestCase):
         self.assertEqual(p.state().status, "Stopped")
 
 
+class DeviceTargetReviewTests(unittest.TestCase):
+    def test_fallback_commands_pin_the_selected_device(self):
+        # Device discovery can become stale before the command is sent (phone
+        # takes playback). Never let an omitted device_id target that phone.
+        for method, command in (("next", "next"), ("previous", "previous"),
+                                ("play_pause", "pause"), ("volume_step", "set_volume")):
+            with self.subTest(method=method):
+                client = FakeClient([VINYL_ACTIVE],
+                                    state=PlaybackState(is_playing=True, device=VINYL_ACTIVE))
+                p, _, _ = make(names=(CONTROLS,), client=client)
+                getattr(p, method)(5) if method == "volume_step" else getattr(p, method)()
+                self.assertEqual(client.calls[-1][0], command)
+                self.assertEqual(client.calls[-1][2], {"device_id": "dv"})
+
+
 class ControlTests(unittest.TestCase):
     def test_mpris_commands(self):
         for meth, dbus_method in (("play_pause", "PlayPause"), ("next", "Next"), ("previous", "Previous")):
@@ -291,7 +306,7 @@ class ControlTests(unittest.TestCase):
         client = FakeClient([VINYL_ACTIVE])
         p, _, _ = make(names=(CONTROLS,), client=client)
         p.volume_step(5)
-        self.assertEqual(client.calls[-1], ("set_volume", (45,), {}))
+        self.assertEqual(client.calls[-1], ("set_volume", (45,), {"device_id": "dv"}))
         client._devices = [VINYL]
         p.volume_step(-100)
         self.assertEqual(client.calls[-1], ("set_volume", (0,), {"device_id": "dv"}))

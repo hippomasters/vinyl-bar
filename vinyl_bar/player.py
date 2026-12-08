@@ -255,23 +255,23 @@ class Player:
             return
         st = client.playback_state()
         if st is not None and st.is_playing:
-            client.pause()
+            client.pause(device_id=dev.id)
         else:
-            client.resume()
+            client.resume(device_id=dev.id)
 
     def next(self) -> None:
         if self._mpris_call("Next"):
             return
         self._require_running()
-        self.client.ensure_vinyl_device(self.settings)
-        self.client.next()
+        dev = self.client.ensure_vinyl_device(self.settings)
+        self.client.next(device_id=dev.id)
 
     def previous(self) -> None:
         if self._mpris_call("Previous"):
             return
         self._require_running()
-        self.client.ensure_vinyl_device(self.settings)
-        self.client.previous()
+        dev = self.client.ensure_vinyl_device(self.settings)
+        self.client.previous(device_id=dev.id)
 
     def volume_step(self, delta_pct: int) -> None:
         """Change the Vinyl device volume by delta_pct percent (e.g. +5 / -5)."""
@@ -291,10 +291,7 @@ class Player:
         if dev.volume_percent is None:
             raise errors.VinylBarError("Volume cannot be changed on this device")
         new_pct = max(0, min(100, dev.volume_percent + int(delta_pct)))
-        if dev.is_active:
-            self.client.set_volume(new_pct)
-        else:
-            self.client.set_volume(new_pct, device_id=dev.id)
+        self.client.set_volume(new_pct, device_id=dev.id)
 
     # -- events --------------------------------------------------------
 
