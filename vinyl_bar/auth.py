@@ -49,6 +49,7 @@ SCOPES = (
 REFRESH_MARGIN_S = 60
 HTTP_TIMEOUT_S = 10
 LOGIN_TIMEOUT_S = 120
+CLIENT_READ_TIMEOUT_S = 5
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _LOCK_NAME = ".credentials.lock"
@@ -360,6 +361,11 @@ class _CallbackServer(http.server.HTTPServer):
 
 class _CallbackHandler(http.server.BaseHTTPRequestHandler):
     server: _CallbackServer
+
+    def setup(self):
+        # A client that connects and sends nothing must not block the login.
+        self.timeout = CLIENT_READ_TIMEOUT_S
+        super().setup()
 
     def log_message(self, format, *args):  # noqa: A002 - base class name
         # The URL holds the auth code; never log it.

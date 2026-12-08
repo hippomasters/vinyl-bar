@@ -532,6 +532,30 @@ class LoginTests(TempHome):
         self.assertEqual(self.pages[0][0], 404)
         self.assertEqual(self.pages[1][0], 200)
 
+    def test_silent_client_does_not_block_login(self):
+        http = self.token_http()
+        idle = socket.socket()
+        self.addCleanup(idle.close)
+
+        def opener(url):
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+
+            def visit():
+                idle.connect(("127.0.0.1", self.port))  # connects, never sends
+                time.sleep(0.2)
+                self.pages.append(get(f"{self.redirect}?code=c&state={q['state']}"))
+
+            t = threading.Thread(target=visit, daemon=True)
+            self.threads.append(t)
+            t.start()
+            return True
+
+        with mock.patch.object(auth, "CLIENT_READ_TIMEOUT_S", 0.5):
+            auth.login("cid", "s", self.redirect, http=http, opener=opener,
+                       show_url=lambda u: None, timeout=10)
+        self.join()
+        self.assertEqual(self.pages[-1][0], 200)
+
     def test_timeout(self):
         start = time.monotonic()
         with self.assertRaises(errors.VinylBarError) as cm:
