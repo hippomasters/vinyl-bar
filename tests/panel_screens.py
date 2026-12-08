@@ -80,9 +80,9 @@ def scene(win):
         def menu():
             page = win.navs["library"].top()
             rows = find_rows(page.list, TrackRow)
-            row = rows[0]
+            row = rows[2]  # Northbound Static, pointer where the mock-up shows it
             win.set_focus_visible(True)
-            m = win.song_menu(row, 160, -26, row.track)
+            m = win.song_menu(row, 154, 21, row.track)
             later(500, lambda: focus_item(m))
 
         def focus_item(_m):

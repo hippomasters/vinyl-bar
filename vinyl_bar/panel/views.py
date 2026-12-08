@@ -130,7 +130,7 @@ def chevron() -> Gtk.Label:
 
 
 def section(title: str, more=None, note: str | None = None) -> Gtk.Box:
-    box = hbox(label(title.upper(), "section-label"), spacer(), classes=("section",))
+    box = hbox(label(title.upper(), "section-label", ellipsize=False), spacer(), classes=("section",))
     if note:
         box.append(label(note, "section-note", xalign=1))
     if more is not None:
@@ -433,8 +433,8 @@ def playlist_row(ctx, pl, sub: str | None = None) -> Row:
                                                        lambda: ctx.ctl.play_context(pl.uri)))
 
 
-def artist_row(ctx, artist) -> Row:
-    return Row(tile(36, "artist", "round"), artist.name, "Artist", chevron(), lambda: ctx.open_artist(artist),
+def artist_row(ctx, artist, right=True) -> Row:
+    return Row(tile(36, "artist", "round"), artist.name, "Artist", chevron() if right else None, lambda: ctx.open_artist(artist),
                on_menu=lambda row, x, y: ctx.item_menu(row, x, y, artist.uri,
                                                        lambda: ctx.ctl.play_context(artist.uri)))
 
@@ -564,7 +564,9 @@ class SearchRoot(Page):
         self._show_hint()
 
     def has_focus_in_field(self) -> bool:
-        return self.text.has_focus()
+        # The window's focus widget, so this also works before the window is active.
+        root = self.text.get_root()
+        return root is not None and root.get_focus() is self.text
 
     def focus(self):
         self.text.grab_focus()
@@ -620,7 +622,8 @@ class SearchRoot(Page):
             if not page.items:
                 return
             any_hit = True
-            more = (lambda: ctx.push(SearchMorePage(ctx, q, kind, title))) if page.has_next else None
+            # "More" opens the full list (pages of 10), like the mock-up: always shown.
+            more = (lambda: ctx.push(SearchMorePage(ctx, q, kind, title)))
             self.results.append(section(title, more))
             lb = new_list()
             for i, item in enumerate(page.items[:SEARCH_PREVIEW]):
@@ -629,7 +632,7 @@ class SearchRoot(Page):
 
         group("Songs", res.tracks, lambda t: search_track_row(ctx, t), "track")
         group("Albums", res.albums, lambda a: album_row(ctx, a, right=False), "album")
-        group("Artists", res.artists, lambda a: artist_row(ctx, a), "artist")
+        group("Artists", res.artists, lambda a: artist_row(ctx, a, right=False), "artist")
         group("Playlists", res.playlists,
               lambda p: playlist_row(ctx, p, sub=f"Playlist · {p.owner_name}" if p.owner_name
                                      else "Playlist"), "playlist")
@@ -673,7 +676,7 @@ class SearchMorePage(Page):
             elif self.kind == "album":
                 self.list.append(album_row(ctx, item, right=False))
             elif self.kind == "artist":
-                self.list.append(artist_row(ctx, item))
+                self.list.append(artist_row(ctx, item, right=False))
             else:
                 self.list.append(playlist_row(ctx, item, sub=f"Playlist · {item.owner_name}"))
         self.offset += len(page.items)
@@ -698,7 +701,9 @@ class QueuePage(Page):
         self.from_label = label("", "section-note", xalign=1)
         self.next_head = section("Next up")
         self.next_head.append(self.from_label)
-        self.body.append(section("Now playing"))
+        first = section("Now playing")
+        first.add_css_class("first")
+        self.body.append(first)
         self.body.append(self.now)
         self.body.append(self.next_head)
         self.body.append(self.next_list)

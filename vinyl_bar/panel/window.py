@@ -137,6 +137,7 @@ class PanelWindow(Gtk.ApplicationWindow):
         keys.connect("key-pressed", self._key)
         self.add_controller(keys)
 
+        self.connect("notify::focus-widget", lambda *_: self.scroll_changed())
         ctl.on("mode", self._on_mode)
         ctl.on("error", self._on_error)
         ctl.on("ok", self._on_ok)
@@ -331,6 +332,7 @@ class PanelWindow(Gtk.ApplicationWindow):
                 self.body.add_named(LoginView(self), "login")
                 self._login_built = True
             self.body.set_visible_child_name("login")
+            self.hair.add_css_class("login-mode")
             self.head.set_visible_child_name("full")
             self.root.set_size_request(PANEL_W, -1)
             self.body.set_vexpand(False)
@@ -340,6 +342,7 @@ class PanelWindow(Gtk.ApplicationWindow):
             self._hide_line()
         else:
             self.body.set_visible_child_name("normal")
+            self.hair.remove_css_class("login-mode")
             self.root.set_size_request(PANEL_W, PANEL_H)
             self.body.set_vexpand(True)
             if mode == "off":

@@ -216,13 +216,13 @@ class _Data:
         playlist_tracks[pid] = take(["Festival Night"], 30, 200)
         playlists[-1] = replace(playlists[-1], total_tracks=30)
 
-        liked_first = ["Paper Lanterns", "Neon Overpass", "Northbound Static", "Long Way Home",
-                       "Glasshouse"]
+        liked_first = ["Paper Lanterns", "Neon Overpass", "Long Way Home", "Glasshouse"]
         liked = [by_name[x] for x in liked_first]
         for t in tracks:
             if len(liked) >= 248:
                 break
-            if t not in liked and "Lantern" not in t.name:
+            # Northbound Static stays unliked: the mock-up's menu shows "Like" for it.
+            if t not in liked and "Lantern" not in t.name and t.name != "Northbound Static":
                 liked.append(t)
         return {
             "artists": artists, "albums": albums, "tracks": tracks,

@@ -35,7 +35,7 @@ G = {
     "tv": "\U000F0502",
     "chevron_down": "\U000F0140",
     "chevron_right": "\U000F0142",
-    "back": "\U000F004D",
+    "back": "\U000F0141",  # chevron-left
     "cog": "\U000F0493",
     "search": "\U000F0349",
     "close": "\U000F0156",
@@ -490,6 +490,35 @@ class Level(Gtk.Widget):
                 hfrac = base[i]
             h = 12 * hfrac
             snap.append_color(col, rect(1 + i * 4.5, 13 - h, 3, h))
+
+
+# ---------------------------------------------------------------- line
+
+class Line(Gtk.Widget):
+    """2 px progress line (compact Now Playing). Not interactive."""
+
+    __gtype_name__ = "VinylLine"
+
+    def __init__(self):
+        super().__init__()
+        self.fraction = 0.0
+        self.set_hexpand(True)
+
+    def set_fraction(self, f: float) -> None:
+        f = max(0.0, min(1.0, f))
+        if abs(f - self.fraction) > 1e-4:
+            self.fraction = f
+            self.queue_draw()
+
+    def do_measure(self, orientation, for_size):
+        if orientation == Gtk.Orientation.VERTICAL:
+            return 2, 2, -1, -1
+        return 0, 0, -1, -1
+
+    def do_snapshot(self, snap):
+        w = self.get_width()
+        snap.append_color(_rgba("#ffffff", 0.14), rect(0, 0, w, 2))
+        snap.append_color(_rgba("#f0e8d8"), rect(0, 0, w * self.fraction, 2))
 
 
 # ---------------------------------------------------------------- fade

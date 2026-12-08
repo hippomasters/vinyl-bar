@@ -10,6 +10,27 @@ from vinyl_bar.panel.widgets import DEVICE_GLYPH, G, glyph, hbox, label, spacer,
 MENU_WIDTH = 208
 
 
+MENU_HEIGHT_GUESS = 240
+
+
+def _near_bottom(widget: Gtk.Widget, y: float) -> bool:
+    root = widget.get_root()
+    if root is None:
+        return False
+    ok, pt = widget.compute_point(root, _point(0, y))
+    if not ok:
+        return False
+    return pt.y + MENU_HEIGHT_GUESS > root.get_height() - 8
+
+
+def _point(x, y):
+    from gi.repository import Graphene
+
+    p = Graphene.Point()
+    p.init(x, y)
+    return p
+
+
 class Menu(Gtk.Popover):
     def __init__(self, parent: Gtk.Widget, x: float | None = None, y: float | None = None):
         super().__init__()
@@ -24,9 +45,10 @@ class Menu(Gtk.Popover):
             r = Gdk.Rectangle()
             r.x, r.y, r.width, r.height = int(x), int(y), 1, 1
             self.set_pointing_to(r)
-            self.set_position(Gtk.PositionType.BOTTOM)
-            self.set_halign(Gtk.Align.START)
-            self.set_offset(MENU_WIDTH // 2 - 6, 0)
+            # Open at the pointer (left edge at the pointer); flip up near the panel bottom.
+            self.set_position(Gtk.PositionType.TOP if _near_bottom(parent, y)
+                              else Gtk.PositionType.BOTTOM)
+            self.set_offset(MENU_WIDTH // 2, 0)
         self.connect("closed", self._closed)
         self.items: list[str] = []
 

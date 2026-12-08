@@ -9,6 +9,7 @@ from vinyl_bar.panel.widgets import (
     DEVICE_GLYPH,
     G,
     Disc,
+    Line,
     button,
     glyph,
     hbox,
@@ -269,6 +270,14 @@ class NowPlaying(Gtk.Box):
             self.title.set_text("Not logged in")
             self.sub.set_text("You only need to do this once.")
         self.disc.set_grey(not song)
+        if login:
+            self.add_css_class("login-mode")
+        else:
+            self.remove_css_class("login-mode")
+        if song:
+            self.remove_css_class("msg")
+        else:
+            self.add_css_class("msg")
         if song:
             self._on_state(self.ctx.ctl.state)
 
@@ -382,7 +391,7 @@ class CompactNowPlaying(Gtk.Box):
             b.set_valign(Gtk.Align.CENTER)
         top = hbox(self.disc, text, self.prev, self.play, self.next)
         self.append(top)
-        self.line = SeekBar(lambda v: None, css="line", interactive=False)
+        self.line = Line()
         self.line.add_css_class("mini-line")
         self.append(self.line)
         click = Gtk.GestureClick()
@@ -417,7 +426,7 @@ class CompactNowPlaying(Gtk.Box):
 
     def _on_progress(self, ms):
         st = self.ctx.ctl.state
-        if st and st.track:
-            self.line.show(ms, st.track.duration_ms)
+        if st and st.track and st.track.duration_ms:
+            self.line.set_fraction(ms / st.track.duration_ms)
         else:
-            self.line.show(0, 1)
+            self.line.set_fraction(0)
