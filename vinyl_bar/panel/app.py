@@ -1,4 +1,9 @@
-"""Gtk application: single instance, opens or closes the panel."""
+"""Gtk application: single instance, opens or closes the panel.
+
+Layer mode (layer-shell usable): the panel is a layer surface with a
+click catcher below it. Window mode (GNOME, X11, or panel_mode "window"):
+a normal undecorated 420x600 window that closes on Esc or focus loss.
+"""
 
 from __future__ import annotations
 
@@ -15,10 +20,14 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from vinyl_bar import settings as settings_mod
 from vinyl_bar.panel import backend, layer, position
+from vinyl_bar.panel.closemark import just_closed, mark_closed
 from vinyl_bar.panel.controller import Controller
 from vinyl_bar.panel.tasks import Tasks
 
 APP_ID = "io.github.hippomasters.VinylBar"
+# Window mode: wait this long after focus loss before closing, so a short
+# focus change (a menu popup opening) does not close the panel.
+FOCUS_GRACE_MS = 150
 
 
 def process_age_ms() -> float | None:
@@ -36,6 +45,7 @@ class App(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.window = None
         self.catcher = None
+        self.mode = None  # "layer" or "window" once open
         self.ctl = None
         self.tasks = None
         self.cover_tasks = None
@@ -57,6 +67,11 @@ class App(Adw.Application):
             else:
                 self.window.present()
             return 0
+        if "toggle" in args and just_closed():
+            # Window mode: the click on the bar icon took focus from the panel,
+            # which closed it a moment ago. This tap means "close", not "open".
+            self.quit()
+            return 0
         return self.open_panel()
 
     def do_activate(self):
@@ -66,23 +81,28 @@ class App(Adw.Application):
     def open_panel(self) -> int:
         from vinyl_bar.panel.window import Catcher, PanelWindow
 
-        L = layer.module()
-        if L is None and not layer.dev_window_allowed():
-            print("vinyl-bar: gtk4-layer-shell is not available (needs a Wayland compositor "
-                  "with wlr-layer-shell, e.g. Hyprland)", file=sys.stderr)
-            self.quit()
-            return 1
         settings = settings_mod.load()
+        wanted = position.setting_mode(settings)
+        L = layer.module() if wanted != "window" else None
+        self.mode = position.choose_mode(wanted, L is not None)
+        if self.mode == "window":
+            L = None
+            if wanted == "layer":
+                print("vinyl-bar: gtk4-layer-shell is not usable here; "
+                      "opening a normal window", file=sys.stderr)
         client, player = backend.make(settings)
         self.tasks = Tasks(post=GLib.idle_add)
         self.cover_tasks = Tasks(post=GLib.idle_add, workers=3)
         self.ctl = Controller(client, player, settings, self.tasks)
-        place = position.placement_from_hyprland() if L is not None else None
+        place = position.placement_for(settings) if L is not None else None
         if L is not None:
             self.catcher = Catcher(self, L, place.monitor, self.close_panel)
             self.catcher.present()
         self.window = PanelWindow(self, self.ctl, self.tasks, self.cover_tasks, settings, L, place)
         self.window.connect("close-request", lambda *_: (self.close_panel(), True)[1])
+        if self.mode == "window":
+            self._was_active = False
+            self.window.connect("notify::is-active", self._active_changed)
         if os.environ.get("VINYL_BAR_TIMING") == "1":
             self.window.connect("map", self._timing_map)
         self.window.present()
@@ -90,6 +110,19 @@ class App(Adw.Application):
         if self.on_ready:
             GLib.idle_add(lambda: (self.on_ready(self.window), False)[1])
         return 0
+
+    # Window mode has no click catcher: it closes when it loses focus.
+    def _active_changed(self, win, _pspec):
+        if win.is_active():
+            self._was_active = True
+        elif self._was_active:
+            GLib.timeout_add(FOCUS_GRACE_MS, self._close_if_inactive, win)
+
+    def _close_if_inactive(self, win):
+        if self.window is win and not win.is_active():
+            mark_closed()
+            self.close_panel()
+        return GLib.SOURCE_REMOVE
 
     def _timing_map(self, win):
         clock = win.get_frame_clock()
