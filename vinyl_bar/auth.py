@@ -274,6 +274,9 @@ class Session:
     def access_token(self) -> str:
         """Return a valid access token, refreshing if <60 s are left."""
         with self._lock:
+            # A long-lived panel/helper must observe logout and re-login too,
+            # not keep using a cached token until its expiry.
+            self._creds = read_credentials()
             if not self._fresh(self._creds):
                 self._refresh_locked(force=False)
             return self._creds["access_token"]
@@ -331,11 +334,12 @@ def load_session(http: requests.Session | None = None) -> Session:
 
 def logout() -> None:
     """Delete credentials and the whole cache dir. Settings are kept."""
-    with contextlib.suppress(FileNotFoundError):
-        paths.credentials_file().unlink()
-    with contextlib.suppress(FileNotFoundError):
-        (paths.config_dir() / _LOCK_NAME).unlink()
-    shutil.rmtree(paths.cache_dir(), ignore_errors=True)
+    # Keep the lock file: unlinking it lets another process lock a new inode
+    # while a refresh still holds the old one, then recreate deleted tokens.
+    with _file_lock():
+        with contextlib.suppress(FileNotFoundError):
+            paths.credentials_file().unlink()
+        shutil.rmtree(paths.cache_dir(), ignore_errors=True)
 
 
 # ------------------------------------------------------------------ login

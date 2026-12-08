@@ -401,6 +401,59 @@ class SessionTests(TempHome):
 
 
 class LogoutTests(TempHome):
+    def test_logout_waits_for_refresh_and_does_not_resurrect_credentials(self):
+        self.write_creds(expires_at=0)
+        entered, release, logout_started = threading.Event(), threading.Event(), threading.Event()
+        failures = []
+
+        class DelayedHTTP(FakeHTTP):
+            def request(self, *args, **kwargs):
+                entered.set()
+                if not release.wait(3):
+                    raise AssertionError("refresh did not get released")
+                return make_response(200, {"access_token": "new", "expires_in": 3600})
+
+        session = auth.load_session(http=DelayedHTTP())
+
+        def refresh():
+            try:
+                session.access_token()
+            except Exception as exc:
+                failures.append(exc)
+
+        def logout():
+            logout_started.set()
+            auth.logout()
+
+        refresher = threading.Thread(target=refresh)
+        refresher.start()
+        self.assertTrue(entered.wait(2))
+        quitter = threading.Thread(target=logout)
+        quitter.start()
+        self.assertTrue(logout_started.wait(2))
+        quitter.join(0.1)
+        release.set()
+        refresher.join(3)
+        quitter.join(3)
+        self.assertFalse(refresher.is_alive() or quitter.is_alive())
+        self.assertEqual(failures, [])
+        self.assertFalse(paths.credentials_file().exists())
+
+    def test_loaded_session_stops_using_cached_token_after_logout(self):
+        self.write_creds()
+        session = auth.load_session(http=FakeHTTP())
+        auth.logout()
+        with self.assertRaises(errors.NotLoggedIn):
+            session.access_token()
+
+    def test_logout_keeps_the_lock_inode(self):
+        self.write_creds()
+        with auth._file_lock():
+            inode = (paths.config_dir() / auth._LOCK_NAME).stat().st_ino
+        auth.logout()
+        self.assertTrue((paths.config_dir() / auth._LOCK_NAME).exists())
+        self.assertEqual((paths.config_dir() / auth._LOCK_NAME).stat().st_ino, inode)
+
     def test_logout_removes_credentials_and_cache(self):
         self.write_creds()
         covers = paths.covers_dir()
