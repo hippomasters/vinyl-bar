@@ -2,12 +2,14 @@
 
 A Spotify mini player for Waybar on Hyprland. It plays through spotifyd.
 
-**Development status:** login, library reads and local player control have been
-exercised, but end-to-end selected-track playback is not yet verified. Spotify
-currently rejects a selected-track start on the tested account/player with a
-403 playback restriction, even though pause works. Large Liked Songs playback
-requests also remain unverified. See `docs/integrated-review.md` for the exact
-fake-versus-live results and release blockers.
+**Development status:** the native panel, login and library access work on the
+owner's Arch laptop. Direct song selection works with a test spotifyd build that
+backports librespot PR #1875; the packaged spotifyd 0.4.2 still rejects it.
+Multi-song queue order, transfer and Autoplay need further real-device tests.
+This is development code, not a finished release. See
+`docs/integrated-review.md` for the earlier review and remaining limits.
+
+No project license has been selected yet. Public visibility is not a license grant.
 
 ## Install
 
