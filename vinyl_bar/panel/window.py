@@ -246,10 +246,32 @@ class PanelWindow(Gtk.ApplicationWindow):
         url = logic.open_url(uri)
         if not url:
             return
+
+        def done(launcher, res):
+            try:
+                ok = launcher.launch_finish(res)
+            except GLib.Error:
+                ok = False
+            if ok:
+                # The panel sits above all windows; close it so the opened
+                # page is visible (it used to open hidden behind the panel).
+                app = self.get_application()
+                if app is not None and hasattr(app, "close_panel"):
+                    app.close_panel()
+            else:
+                self._show_line("Could not open the link. Set a default web browser.", seconds=6)
+
         try:
-            Gtk.UriLauncher.new(url).launch(self, None, None, None)
+            Gtk.UriLauncher.new(url).launch(self, None, done)
         except (AttributeError, TypeError):
-            Gio.AppInfo.launch_default_for_uri(url, None)
+            try:
+                Gio.AppInfo.launch_default_for_uri(url, None)
+            except GLib.Error:
+                self._show_line("Could not open the link. Set a default web browser.", seconds=6)
+                return
+            app = self.get_application()
+            if app is not None and hasattr(app, "close_panel"):
+                app.close_panel()
 
     def _open_current(self):
         nav = self.current_nav()
