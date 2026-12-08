@@ -269,5 +269,66 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("python -W error::ResourceWarning -m unittest", pkgbuild)
 
 
+RELEASE_WORKFLOW = ROOT / ".github/workflows/release.yml"
+DEV_REQUIREMENTS = ROOT / "requirements-dev.txt"
+
+
+def _uses(text: str) -> list[str]:
+    return re.findall(r"^\s*(?:-\s*)?uses:\s*(\S+)", text, re.M)
+
+
+class CiPipelineTest(unittest.TestCase):
+    """tests.yml (every push/PR, reusable) and release.yml (tags v*)."""
+
+    def test_release_branches_run_ci(self):
+        text = WORKFLOW.read_text()
+        m = re.search(r"push:\s*\n\s*branches:\s*\[([^\]]*)\]", text)
+        self.assertIsNotNone(m)
+        branches = [b.strip().strip('"') for b in m.group(1).split(",")]
+        self.assertIn("release-*", branches)
+        self.assertIn("workflow_call:", text)  # release.yml re-runs it
+
+    def test_dev_tools_are_pinned(self):
+        pins = dict(re.findall(r"^([A-Za-z0-9_.-]+)==(\S+)$", DEV_REQUIREMENTS.read_text(), re.M))
+        self.assertIn("ruff", pins)
+        self.assertIn("build", pins)
+        for line in DEV_REQUIREMENTS.read_text().splitlines():
+            line = line.split("#", 1)[0].strip()
+            if line:
+                self.assertRegex(line, r"^[A-Za-z0-9_.-]+==[0-9][0-9A-Za-z.]*$")
+
+    def test_lint_and_build_jobs(self):
+        text = WORKFLOW.read_text()
+        self.assertIn("pip install -r requirements-dev.txt", text)
+        self.assertIn("python -m compileall", text)
+        self.assertIn("ruff check", text)
+        self.assertIn("python -m build", text)
+        self.assertIn("ruff", tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"])
+
+    def test_release_workflow_runs_only_on_version_tags_after_the_tests(self):
+        text = RELEASE_WORKFLOW.read_text()
+        on = re.search(r"^on:\n((?:[ \t].*\n)+)", text, re.M).group(1)
+        self.assertRegex(on, r"tags:\s*\[\s*\"v\*\"\s*\]")
+        self.assertNotIn("branches", on)
+        self.assertNotIn("pull_request", on)
+        self.assertIn("uses: ./.github/workflows/tests.yml", text)
+        self.assertRegex(text, r"needs:\s*\[?\s*tests")
+        self.assertIn("gh release create", text)
+        self.assertIn("dist/*", text)
+
+    def test_workflows_use_only_official_actions_pinned_by_major(self):
+        for path in (WORKFLOW, RELEASE_WORKFLOW):
+            for ref in _uses(path.read_text()):
+                if ref.startswith("./.github/workflows/"):
+                    continue
+                self.assertRegex(ref, r"^actions/[a-z-]+@v\d+$", f"{path.name}: {ref}")
+
+    def test_no_workflow_creates_tags(self):
+        for path in (WORKFLOW, RELEASE_WORKFLOW):
+            text = path.read_text()
+            for bad in ("git tag", "push --tags", "git push"):
+                self.assertNotIn(bad, text, path.name)
+
+
 if __name__ == "__main__":
     unittest.main()

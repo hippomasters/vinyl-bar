@@ -1,0 +1,76 @@
+name: release
+
+# Publish a GitHub Release for a version tag (v0.2.0, ...). It first runs the
+# whole tests workflow again (lint, build, all distro containers) on the
+# tagged commit; only when every job passes does it create the release with
+# the sdist and wheel that the build job made with `python -m build`.
+# Nothing here creates or moves tags.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  release:
+    needs: [tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag must match vinyl_bar.__version__
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          ver=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' vinyl_bar/__init__.py)
+          echo "tag $TAG, version $ver"
+          if [ "$TAG" != "v$ver" ]; then
+            echo "::error::tag $TAG does not match vinyl_bar.__version__ $ver"; exit 1
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Check the files
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          ver=${TAG#v}
+          ls -l dist
+          test -f "dist/vinyl_bar-$ver.tar.gz"
+          test -f "dist/vinyl_bar-$ver-py3-none-any.whl"
+          (cd dist && sha256sum -- * | tee SHA256SUMS)
+      - name: Release notes from CHANGELOG.md
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          ver=${TAG#v}
+          # The "## <version> ..." section, without its heading.
+          awk -v v="$ver" '
+            /^## / { if (on) exit; if ($2 == v) { on = 1; next } }
+            on { print }
+          ' CHANGELOG.md > notes.md || true
+          if [ ! -s notes.md ]; then
+            echo "Vinyl Bar $ver" > notes.md
+          fi
+          cat notes.md
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "Vinyl Bar ${TAG#v}" \
+            --notes-file notes.md

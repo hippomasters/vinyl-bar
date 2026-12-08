@@ -1,0 +1,5 @@
+# Tools for CI and maintainers only (lint, build). Vinyl Bar itself needs
+# only `requests` and the system packages in packaging/DEPENDENCIES.md.
+# Exact versions, so CI gives the same result every time.
+ruff==0.17.6
+build==1.6.1
