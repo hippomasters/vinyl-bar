@@ -262,7 +262,10 @@ class PanelWindow(Gtk.ApplicationWindow):
                 self._show_line("Could not open the link. Set a default web browser.", seconds=6)
 
         try:
-            Gtk.UriLauncher.new(url).launch(self, None, done)
+            # parent=None on purpose: passing the layer-shell panel as parent
+            # makes GTK export a layer surface for the portal, which Hyprland
+            # rejects with Wayland protocol error 71 and kills the panel.
+            Gtk.UriLauncher.new(url).launch(None, None, done)
         except (AttributeError, TypeError):
             try:
                 Gio.AppInfo.launch_default_for_uri(url, None)

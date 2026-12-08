@@ -28,9 +28,11 @@ class _Win:
         self.lines.append(text)
 
 
-def _launcher(result):
+def _launcher(result, seen=None):
     class L:
         def launch(self, parent, cancellable, callback):
+            if seen is not None:
+                seen.append(parent)
             callback(self, None)
 
         def launch_finish(self, res):
@@ -52,6 +54,15 @@ class OpenInSpotifyTest(unittest.TestCase):
         win = self.run_with(True)
         self.assertTrue(win.app.closed)
         self.assertEqual(win.lines, [])
+
+    def test_never_passes_the_layer_surface_as_parent(self):
+        # Real bug on Hyprland: a layer-shell parent causes Wayland protocol
+        # error 71, which kills the panel before the browser opens.
+        seen = []
+        win = _Win()
+        with mock.patch.object(window.Gtk.UriLauncher, "new", return_value=_launcher(True, seen)):
+            window.PanelWindow.open_in_spotify(win, "spotify:track:abc")
+        self.assertEqual(seen, [None])
 
     def test_failure_keeps_panel_and_explains(self):
         win = self.run_with(GLib.Error("no handler"))
