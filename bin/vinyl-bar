@@ -1,0 +1,24 @@
+#!/bin/sh
+# Vinyl Bar launcher.
+#
+# Install layout:
+#   ~/.local/share/vinyl-bar/            this repo (holds vinyl_bar/ and bin/)
+#   ~/.local/bin/vinyl-bar               symlink to ~/.local/share/vinyl-bar/bin/vinyl-bar
+#
+# The script follows symlinks to find its real place, then runs the package
+# from the directory above bin/. Set VINYL_BAR_PYTHON to use another Python.
+
+self=$0
+while [ -h "$self" ]; do
+    dir=$(cd -P "$(dirname "$self")" && pwd) || exit 1
+    link=$(readlink "$self") || exit 1
+    case $link in
+        /*) self=$link ;;
+        *) self=$dir/$link ;;
+    esac
+done
+root=$(cd -P "$(dirname "$self")/.." && pwd) || exit 1
+
+PYTHONPATH=$root${PYTHONPATH:+:$PYTHONPATH}
+export PYTHONPATH
+exec "${VINYL_BAR_PYTHON:-python3}" -m vinyl_bar "$@"

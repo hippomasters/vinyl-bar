@@ -426,7 +426,7 @@ class GioBusTests(unittest.TestCase):
         cls.Gio, cls.GLib = Gio, GLib
         cls.daemon = subprocess.Popen(
             ["dbus-daemon", "--session", "--nofork", "--print-address=1"],
-            stdout=subprocess.PIPE, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
         )
         cls.address = cls.daemon.stdout.readline().strip()
         cls.service_calls = []
