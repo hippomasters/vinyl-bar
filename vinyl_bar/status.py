@@ -146,6 +146,7 @@ class StatusHelper:
         self.request_refresh: Callable = self.refresh  # run() swaps in an idle-coalescing one
         self.on_closed: Callable[[], None] = lambda: None
         self.log = Log()
+        self.debug = os.environ.get("VINYL_BAR_DEBUG") == "1"
         self.debouncer = ctl.Debouncer()
         self.player = None
         self.subscribed = False
@@ -265,7 +266,12 @@ class StatusHelper:
     def handle_command(self, word: str) -> bool:
         if word not in ctl.COMMANDS:
             return False
-        if not self.debouncer.accept(word, self.clock()):
+        now = self.clock()
+        accepted = self.debouncer.accept(word, now)
+        if self.debug:  # VINYL_BAR_DEBUG=1: for tuning smooth-scrolling-threshold
+            print(f"vinyl-bar status: {word} {'accepted' if accepted else 'ignored'} at {now:.3f}",
+                  file=sys.stderr, flush=True)
+        if not accepted:
             return False
         try:
             reverse = bool(self.settings_loader().swipe_reverse)

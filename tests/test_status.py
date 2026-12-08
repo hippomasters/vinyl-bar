@@ -412,6 +412,20 @@ class CommandTest(HelperCase):
         self.assertEqual(self.player.calls, [("play_pause",), ("play_pause",)])
         self.assertEqual([x["class"] for x in self.out.lines()], ["playing", "paused", "playing"])
 
+    def test_debug_log_for_tuning(self):
+        h = self.make()
+        h.debug = True
+        h.handle_command("next")
+        self.clock.advance(0.25)
+        h.handle_command("next")
+        self.assertIn("vinyl-bar status: next accepted", self.err.getvalue())
+        self.assertIn("vinyl-bar status: next ignored", self.err.getvalue())
+
+    def test_no_debug_log_by_default(self):
+        h = self.make()
+        h.handle_command("next")
+        self.assertEqual(self.err.getvalue(), "")
+
     def test_unknown_words_ignored(self):
         h = self.make()
         self.assertFalse(h.handle_command("rm -rf"))
