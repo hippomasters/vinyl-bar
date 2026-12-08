@@ -1,0 +1,355 @@
+"""Local player layer: spotifyd over D-Bus (GDBus via Gio).
+
+spotifyd 0.4.2 facts this relies on:
+- While connected to Spotify it owns `rs.spotifyd.instance<PID>`.
+- Only while it is the ACTIVE Spotify device does it also own the MPRIS
+  name `org.mpris.MediaPlayer2.spotifyd.instance<PID>`.
+
+So: no spotifyd names (and systemd says inactive) = "Off"; only the
+rs.spotifyd name = idle ("Stopped"); MPRIS name = full state over MPRIS.
+Commands use MPRIS when present and otherwise fall back to the Spotify Web
+API on the device named settings.device_name.
+
+One-shot calls (state, commands) are synchronous and need no main loop.
+subscribe() needs a running GLib main loop on the default main context.
+"""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+from typing import Any, Callable
+
+from vinyl_bar import errors
+from vinyl_bar.models import LocalState
+
+log = logging.getLogger(__name__)
+
+MPRIS_PREFIX = "org.mpris.MediaPlayer2.spotifyd"
+CONTROLS_PREFIX = "rs.spotifyd.instance"
+MPRIS_PATH = "/org/mpris/MediaPlayer2"
+PLAYER_IFACE = "org.mpris.MediaPlayer2.Player"
+PROPS_IFACE = "org.freedesktop.DBus.Properties"
+DBUS_NAME = "org.freedesktop.DBus"
+DBUS_PATH = "/org/freedesktop/DBus"
+CALL_TIMEOUT_MS = 2000
+SYSTEMCTL_TIMEOUT_S = 20
+
+
+class BusError(Exception):
+    """A D-Bus call failed (no bus, name gone, timeout...)."""
+
+
+class GioBus:
+    """Thin wrapper over a Gio.DBusConnection. Values are plain Python.
+
+    `address` connects to a given bus (used by tests); default is the
+    session bus. The connection is opened on first use.
+    """
+
+    def __init__(self, address: str | None = None):
+        self._address = address
+        self._conn = None
+
+    def _connection(self):
+        if self._conn is not None:
+            return self._conn
+        try:
+            import gi
+
+            gi.require_version("Gio", "2.0")
+            from gi.repository import Gio, GLib
+        except (ImportError, ValueError) as exc:
+            raise BusError(f"PyGObject is missing: {exc}") from None
+        try:
+            if self._address:
+                self._conn = Gio.DBusConnection.new_for_address_sync(
+                    self._address,
+                    Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+                    | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+                    None,
+                    None,
+                )
+            else:
+                self._conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        except GLib.Error as exc:
+            raise BusError(exc.message) from None
+        return self._conn
+
+    def call(self, name: str, path: str, iface: str, method: str,
+             signature: str | None = None, args: tuple = (),
+             timeout_ms: int = CALL_TIMEOUT_MS) -> tuple:
+        from gi.repository import Gio, GLib
+
+        conn = self._connection()
+        params = GLib.Variant(f"({signature})", tuple(args)) if signature else None
+        try:
+            result = conn.call_sync(name, path, iface, method, params, None,
+                                    Gio.DBusCallFlags.NONE, timeout_ms, None)
+        except GLib.Error as exc:
+            raise BusError(exc.message) from None
+        return result.unpack() if result is not None else ()
+
+    def list_names(self) -> list[str]:
+        return list(self.call(DBUS_NAME, DBUS_PATH, DBUS_NAME, "ListNames")[0])
+
+    def get_name_owner(self, name: str) -> str | None:
+        try:
+            return self.call(DBUS_NAME, DBUS_PATH, DBUS_NAME, "GetNameOwner", "s", (name,))[0]
+        except BusError:
+            return None
+
+    def get_all(self, name: str, path: str, iface: str) -> dict:
+        return dict(self.call(name, path, PROPS_IFACE, "GetAll", "s", (iface,))[0])
+
+    def set_property(self, name: str, path: str, iface: str, prop: str,
+                     signature: str, value: Any) -> None:
+        from gi.repository import Gio, GLib
+
+        conn = self._connection()
+        params = GLib.Variant("(ssv)", (iface, prop, GLib.Variant(signature, value)))
+        try:
+            conn.call_sync(name, path, PROPS_IFACE, "Set", params, None,
+                           Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None)
+        except GLib.Error as exc:
+            raise BusError(exc.message) from None
+
+    def subscribe(self, sender: str | None, iface: str, member: str, path: str | None,
+                  callback: Callable[[str, str, str, str, tuple], None]) -> int:
+        from gi.repository import Gio
+
+        conn = self._connection()
+
+        def on_signal(_conn, snd, obj_path, iface_name, signal, params, *_user):
+            callback(snd, obj_path, iface_name, signal, params.unpack())
+
+        return conn.signal_subscribe(sender, iface, member, path, None,
+                                     Gio.DBusSignalFlags.NONE, on_signal)
+
+    def unsubscribe(self, sid: int) -> None:
+        if self._conn is not None:
+            self._conn.signal_unsubscribe(sid)
+
+
+def _is_mpris_name(name: str) -> bool:
+    return name == MPRIS_PREFIX or name.startswith(MPRIS_PREFIX + ".")
+
+
+def _is_spotifyd_name(name: str) -> bool:
+    return _is_mpris_name(name) or name.startswith(CONTROLS_PREFIX)
+
+
+def _state_from_props(props: dict) -> LocalState:
+    status = props.get("PlaybackStatus")
+    if status not in ("Playing", "Paused", "Stopped"):
+        status = "Stopped"
+    meta = props.get("Metadata") or {}
+    artists = meta.get("xesam:artist") or []
+    if isinstance(artists, str):
+        artists = [artists]
+    volume = props.get("Volume")
+
+    def as_int(v):
+        return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+    def as_str(v):
+        return v if isinstance(v, str) else ""
+
+    return LocalState(
+        status=status,
+        title=as_str(meta.get("xesam:title")),
+        artist=", ".join(a for a in artists if isinstance(a, str)),
+        album=as_str(meta.get("xesam:album")),
+        length_us=as_int(meta.get("mpris:length")),
+        position_us=as_int(props.get("Position")),
+        art_url=as_str(meta.get("mpris:artUrl")),
+        volume=float(volume) if isinstance(volume, (int, float)) else None,
+    )
+
+
+class Player:
+    """spotifyd control. Inject `bus`, `client`, `settings` and `run` in tests."""
+
+    def __init__(self, bus=None, client=None, settings=None, run=subprocess.run):
+        self._bus = bus if bus is not None else GioBus()
+        self._client = client
+        self._settings = settings
+        self._run = run
+
+    # -- helpers -------------------------------------------------------
+
+    @property
+    def settings(self):
+        if self._settings is None:
+            from vinyl_bar import settings as settings_mod
+
+            self._settings = settings_mod.load()
+        return self._settings
+
+    @property
+    def client(self):
+        if self._client is None:
+            from vinyl_bar.api import SpotifyClient
+
+            self._client = SpotifyClient()
+        return self._client
+
+    def _names(self) -> list[str]:
+        try:
+            return self._bus.list_names()
+        except BusError:
+            return []
+
+    def _systemd_active(self) -> bool:
+        try:
+            res = self._run(["systemctl", "--user", "is-active", "--quiet", "spotifyd"],
+                            capture_output=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return res.returncode == 0
+
+    # -- detection -----------------------------------------------------
+
+    def spotifyd_running(self) -> bool:
+        if any(_is_spotifyd_name(n) for n in self._names()):
+            return True
+        return self._systemd_active()
+
+    def mpris_name(self) -> str | None:
+        names = sorted(n for n in self._names() if _is_mpris_name(n))
+        return names[0] if names else None
+
+    def state(self) -> LocalState:
+        name = self.mpris_name()
+        if name:
+            try:
+                return _state_from_props(self._bus.get_all(name, MPRIS_PATH, PLAYER_IFACE))
+            except BusError:
+                pass  # name went away between calls
+        return LocalState(status="Stopped") if self.spotifyd_running() else LocalState(status="Off")
+
+    # -- commands ------------------------------------------------------
+
+    def _mpris_call(self, method: str) -> bool:
+        name = self.mpris_name()
+        if not name:
+            return False
+        try:
+            self._bus.call(name, MPRIS_PATH, PLAYER_IFACE, method)
+            return True
+        except BusError:
+            return False
+
+    def _require_running(self) -> None:
+        if not self.spotifyd_running():
+            raise errors.PlayerNotRunning()
+
+    def play_pause(self) -> None:
+        if self._mpris_call("PlayPause"):
+            return
+        self._require_running()
+        client = self.client
+        dev = client.find_device(self.settings.device_name)
+        if not dev.is_active:
+            client.transfer(dev.id, play=True)
+            return
+        st = client.playback_state()
+        if st is not None and st.is_playing:
+            client.pause()
+        else:
+            client.resume()
+
+    def next(self) -> None:
+        if self._mpris_call("Next"):
+            return
+        self._require_running()
+        self.client.ensure_vinyl_device(self.settings)
+        self.client.next()
+
+    def previous(self) -> None:
+        if self._mpris_call("Previous"):
+            return
+        self._require_running()
+        self.client.ensure_vinyl_device(self.settings)
+        self.client.previous()
+
+    def volume_step(self, delta_pct: int) -> None:
+        """Change the Vinyl device volume by delta_pct percent (e.g. +5 / -5)."""
+        name = self.mpris_name()
+        if name:
+            try:
+                props = self._bus.get_all(name, MPRIS_PATH, PLAYER_IFACE)
+                current = props.get("Volume")
+                if isinstance(current, (int, float)):
+                    new = max(0.0, min(1.0, round(float(current) + delta_pct / 100.0, 2)))
+                    self._bus.set_property(name, MPRIS_PATH, PLAYER_IFACE, "Volume", "d", new)
+                    return
+            except BusError:
+                pass
+        self._require_running()
+        dev = self.client.find_device(self.settings.device_name)
+        if dev.volume_percent is None:
+            raise errors.VinylBarError("Volume cannot be changed on this device")
+        new_pct = max(0, min(100, dev.volume_percent + int(delta_pct)))
+        if dev.is_active:
+            self.client.set_volume(new_pct)
+        else:
+            self.client.set_volume(new_pct, device_id=dev.id)
+
+    # -- events --------------------------------------------------------
+
+    def subscribe(self, callback: Callable[[LocalState], None]) -> Callable[[], None]:
+        """Call `callback(state)` when spotifyd appears, goes or changes.
+
+        Listens to NameOwnerChanged for spotifyd names, and MPRIS
+        PropertiesChanged / Seeked from spotifyd. Callbacks run from the
+        GLib main loop of the default main context, so one must be running.
+        Returns a function that removes the subscriptions.
+        """
+        bus = self._bus
+
+        def emit():
+            try:
+                callback(self.state())
+            except Exception:  # noqa: BLE001 - keep the bus loop alive
+                log.exception("player callback failed")
+
+        def from_spotifyd(sender: str) -> bool:
+            name = self.mpris_name()
+            return bool(name) and bus.get_name_owner(name) == sender
+
+        def on_owner(_sender, _path, _iface, _member, args):
+            if args and _is_spotifyd_name(args[0]):
+                emit()
+
+        def on_props(sender, _path, _iface, _member, args):
+            if args and args[0] == PLAYER_IFACE and from_spotifyd(sender):
+                emit()
+
+        def on_seeked(sender, _path, _iface, _member, _args):
+            if from_spotifyd(sender):
+                emit()
+
+        ids = [
+            bus.subscribe(DBUS_NAME, DBUS_NAME, "NameOwnerChanged", DBUS_PATH, on_owner),
+            bus.subscribe(None, PROPS_IFACE, "PropertiesChanged", MPRIS_PATH, on_props),
+            bus.subscribe(None, PLAYER_IFACE, "Seeked", MPRIS_PATH, on_seeked),
+        ]
+
+        def unsubscribe():
+            while ids:
+                bus.unsubscribe(ids.pop())
+
+        return unsubscribe
+
+    # -- service -------------------------------------------------------
+
+    def start_spotifyd(self) -> None:
+        """Run `systemctl --user start spotifyd`."""
+        try:
+            res = self._run(["systemctl", "--user", "start", "spotifyd"],
+                            capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError):
+            raise errors.VinylBarError("Could not start spotifyd") from None
+        if res.returncode != 0:
+            raise errors.VinylBarError("Could not start spotifyd")
