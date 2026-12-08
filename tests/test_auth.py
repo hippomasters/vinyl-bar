@@ -529,6 +529,20 @@ def get(url: str) -> tuple[int, str]:
         return e.code, e.read().decode()
 
 
+class CallbackStateReviewTests(unittest.TestCase):
+    def test_non_ascii_state_is_rejected_with_http_400(self):
+        server = auth._CallbackServer("127.0.0.1", 0, "/callback", "expected")
+        self.addCleanup(server.server_close)
+        server.timeout = 2
+        thread = threading.Thread(target=server.handle_request, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 3)
+        url = f"http://127.0.0.1:{server.server_port}/callback?state=%E2%98%83&code=no"
+        code, _ = get(url)
+        self.assertEqual(code, 400)
+        self.assertEqual(server.result[0], "error")
+
+
 class LoginTests(TempHome):
     def setUp(self):
         super().setUp()

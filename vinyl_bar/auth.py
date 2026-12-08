@@ -413,7 +413,8 @@ class _CallbackHandler(http.server.BaseHTTPRequestHandler):
             self._send(404, _page("Not found", "This page is not part of the login."))
             return
         q = dict(urllib.parse.parse_qsl(parts.query))
-        if not secrets.compare_digest(q.get("state", ""), self.server.expected_state):
+        if not secrets.compare_digest(q.get("state", "").encode("utf-8"),
+                                      self.server.expected_state.encode("utf-8")):
             self.server.result = ("error", "Login failed: state did not match. Try again.")
             self._send(400, _page("Login failed", "Security check failed. Run the login again."))
             return
