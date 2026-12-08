@@ -2,6 +2,13 @@
 
 A Spotify mini player for Waybar on Hyprland. It plays through spotifyd.
 
+**Development status:** login, library reads and local player control have been
+exercised, but end-to-end selected-track playback is not yet verified. Spotify
+currently rejects a selected-track start on the tested account/player with a
+403 playback restriction, even though pause works. Large Liked Songs playback
+requests also remain unverified. See `docs/integrated-review.md` for the exact
+fake-versus-live results and release blockers.
+
 ## Install
 
 You need Python 3.13 or newer, `python-requests`, `python-gobject`, GTK 4,
@@ -9,7 +16,7 @@ libadwaita, `gtk4-layer-shell` and a running `spotifyd` user service with
 MPRIS on (`use_mpris = true`). On Arch:
 
 ```sh
-sudo pacman -S --needed python-requests python-gobject gtk4 libadwaita gtk4-layer-shell spotifyd
+sudo pacman -S --needed python-requests python-gobject python-cairo gtk4 libadwaita gtk4-layer-shell spotifyd
 ```
 
 Copy the app and link the launcher:
@@ -77,8 +84,10 @@ The token renews itself. Log in again only if Spotify access is removed.
 vinyl-bar logout
 ```
 
-This deletes all local user data: the credentials file and the whole cache
-folder (cover art). Your settings file stays.
+This deletes the app's saved credentials and its whole cache folder (cover art).
+Your settings file and any original imported `.env` file stay. An empty
+credential-refresh lock also stays so other processes cannot race logout.
+Logout removes local credentials; it does not revoke access on Spotify's servers.
 
 Files:
 
@@ -274,24 +283,30 @@ only when `VINYL_BAR_DEV_WINDOW=1` is set for development.
 - The heart adds or removes the song from Liked Songs.
 - The volume slider can be dragged. Scrolling it changes volume in 5 % steps.
 - Click the device chip to list devices and move playback to one.
-- Right-click or two-finger-tap a song for Play next, Add to queue, Like/Unlike,
+- Right-click or two-finger-tap a song for Add to queue, Like/Unlike,
   Go to album, Go to artist and Open in Spotify. Long-press and Shift+F10/Menu
-  also open the menu. Both queue actions call Spotify's `add_to_queue`; the Web
-  API does not provide a separate insert-at-next-position call.
+  also open the menu. Play next is disabled, with an explanatory tooltip:
+  `add_to_queue` appends and cannot insert ahead of already queued songs.
+  The panel does not claim that an appended song will play next.
 - Library has Liked Songs, Playlists, saved Albums and Recently played. Album
   and playlist tracks play with their context URI and the clicked song as an
-  offset. Liked Songs reads the remaining pages in a worker and plays the full
-  remaining sequence as URIs; Recently played uses its returned sequence. The
-  client contract has no supported Liked Songs context URI. Very large liked
-  libraries still need testing against Spotify's playback request limits.
+  offset. Liked Songs reads the remaining pages in a worker and submits the
+  remaining sequence as one URI playback request; Recently played uses its
+  returned sequence. The client contract has no supported Liked Songs context
+  URI. The fake test sends 248 URIs; this does **not** establish that Spotify
+  accepts more than 100 URIs, or all 977 tracks in the tested live library.
+  No verified request limit or continuation/chunking mechanism is implemented.
+  Treat large-library playback as unverified, not guaranteed continuous playback.
 - Search waits 250 ms after typing stops. It shows up to 5 items per group;
   More opens a paged list with requests of 10. A picked song plays by itself;
   spotifyd's autoplay can continue with related songs. Artist pages show albums,
   not top tracks. Followed-playlist restrictions get a clear notice and a Play
   button, rather than an empty list with no explanation.
-- Queue shows Now playing and Next up. Clicking an item skips the preceding
-  entries in a worker, keeping the real queue order. The Web API has no queue-
-  jump call. A rate limit during a long jump is shown rather than hidden.
+- Queue shows Now playing and Next up. Clicking an item attempts consecutive
+  Next commands in a worker; it does not replace the queue with a new context.
+  This is best-effort, not an atomic jump: external queue changes and Spotify's
+  command execution order can affect the target. A failure stops further skips
+  and is displayed; already completed skips are not undone.
 - The gear opens notices on/off, swipe direction, cover-cache size, cache Clear,
   and Log out. Logging out needs a second click, deletes local account data
   through `vinyl-bar logout`, then closes the panel. In-flight cover downloads cannot
@@ -324,13 +339,15 @@ seconds countdown. Network errors do not discard the last known song.
 Covers live in `paths.covers_dir()` (`$XDG_CACHE_HOME/vinyl-bar/covers`). The
 cache is 50 MB by default, with oldest-used files removed first (mtime is updated
 on use). Settings can change the limit or clear the cache. File names are hashes
-of the cover URLs. Downloads have a timeout and a 5 MB image-size limit.
+of the cover URLs. Downloads have a timeout and a 5 MB image-size limit;
+real cover requests and every followed redirect must use HTTPS. No Spotify
+Authorization header is sent to image servers.
 
 ### Fake data, tests and screenshots
 
 `VINYL_BAR_FAKE=1 vinyl-bar panel` runs without Spotify credentials or spotifyd.
-The panel uses `FakeSpotify` and `FakePlayer`; before the parts are merged it can
-use a small local Player stub. All fake data is invented, deterministic and in
+The panel uses `FakeSpotify` and `FakePlayer`. All fake data is invented,
+deterministic and in
 English. Fake covers are generated locally; they are not Spotify content.
 
 `VINYL_BAR_FAKE_STATE` accepts `playing`, `paused`, `stopped`, `off`, `idle`,

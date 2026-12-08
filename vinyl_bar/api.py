@@ -285,6 +285,9 @@ class SpotifyClient:
         if status == 403:
             if reason == "PREMIUM_REQUIRED" or "premium" in message.lower():
                 raise errors.PremiumRequired()
+            if path.startswith("/me/player") and (reason == "RESTRICTION_VIOLATED"
+                    or "restriction violated" in message.lower()):
+                raise errors.Forbidden("Spotify rejected this playback command: restriction violated")
             raise errors.Forbidden(forbidden_message)
         if status == 404 and path.startswith("/me/player"):
             raise errors.DeviceNotFound()

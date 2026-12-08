@@ -8,7 +8,75 @@ from pathlib import Path
 from vinyl_bar.panel.covers import CoverCache
 
 
+class CoverDownloadSafetyTest(unittest.TestCase):
+    def test_https_redirect_cannot_downgrade_to_http(self):
+        import io
+        import urllib.request
+        import urllib.response
+        from email.message import Message
+        from unittest.mock import patch
+        from vinyl_bar import errors
+        from vinyl_bar.panel.covers import default_fetch
+
+        headers = Message()
+        headers['Location'] = 'http://images.example/cover'
+        redirect = urllib.response.addinfourl(io.BytesIO(), headers,
+                                              'https://images.example/cover', 302)
+        redirect.msg = 'Found'
+        image = urllib.response.addinfourl(io.BytesIO(b'image'), Message(),
+                                           'http://images.example/cover', 200)
+        image.msg = 'OK'
+        with patch.object(urllib.request.HTTPSHandler, 'https_open', return_value=redirect), \
+                patch.object(urllib.request.HTTPHandler, 'http_open', return_value=image) as plain:
+            with self.assertRaises(errors.VinylBarError):
+                default_fetch('https://images.example/cover')
+            plain.assert_not_called()
+
+
 class CoverFileSafetyTest(unittest.TestCase):
+    def test_close_waits_for_directory_preparation_before_logout_deletes_it(self):
+        from unittest.mock import patch
+        from vinyl_bar import errors
+        from vinyl_bar.private_fs import ensure_private_dir
+
+        entered, release, closed = threading.Event(), threading.Event(), threading.Event()
+        problems = []
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = CoverCache(Path(tmp) / 'covers', 1000, fetch=lambda _: b'image')
+
+            def prepare(directory):
+                entered.set()
+                release.wait(2)
+                ensure_private_dir(directory)
+
+            def download():
+                try:
+                    cache.get('https://img/1')
+                except errors.VinylBarError:
+                    pass  # closing is allowed to cancel the download
+                except Exception as e:
+                    problems.append(e)
+
+            def close():
+                cache.close()
+                closed.set()
+
+            with patch('vinyl_bar.panel.covers.ensure_private_dir', side_effect=prepare):
+                worker = threading.Thread(target=download)
+                worker.start()
+                self.assertTrue(entered.wait(2))
+                closer = threading.Thread(target=close)
+                closer.start()
+                try:
+                    self.assertFalse(closed.wait(0.1), 'close returned before directory preparation finished')
+                finally:
+                    release.set()
+                    worker.join(3)
+                    closer.join(3)
+            self.assertFalse(worker.is_alive())
+            self.assertFalse(closer.is_alive())
+            self.assertEqual(problems, [])
+
     def test_predictable_temporary_symlink_cannot_overwrite_another_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

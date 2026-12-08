@@ -27,6 +27,59 @@ class ImmediateTasks:
 
 
 class DeviceIntegrationTest(unittest.TestCase):
+    def test_saved_track_uri_is_sent_unchanged_and_restriction_is_reported(self):
+        from vinyl_bar import errors
+
+        uri = 'spotify:track:4iV5W9uYEdYUVa79Axb7Rh'
+        http = FakeHTTP([
+            make_response(200, {'items': [{'track': {'id': uri.rsplit(':', 1)[1],
+                'uri': uri, 'name': 'Saved song', 'type': 'track'}}],
+                'offset': 0, 'limit': 50, 'total': 1, 'next': None}),
+            make_response(200, {'devices': [{'id': 'vinyl', 'name': 'Vinyl'}]}),
+            make_response(403, {'error': {'message': 'Player command failed: Restriction violated',
+                                       'reason': 'UNKNOWN'}}),
+        ])
+        client = SpotifyClient(FakeSession(http))
+        track = client.saved_tracks().items[0]
+        self.assertEqual(track.uri, uri)
+        ctl = Controller(client, None, Settings(), ImmediateTasks())
+        ctl.state = PlaybackState(False, Track('old', 'spotify:track:old', 'Old'),
+                                  device=Device('vinyl', 'Vinyl'))
+        problems, successes = [], []
+        ctl.on('error', problems.append)
+        ctl.on('info', successes.append)
+        with patch.object(ctl, 'refresh_soon'):
+            ctl.play_uris([track.uri])
+        self.assertEqual(http.calls[-1][2]['json']['uris'], [uri])
+        self.assertEqual(ctl.state.track.name, 'Old')
+        self.assertEqual(successes, [])
+        self.assertEqual(len(problems), 1)
+        self.assertIsInstance(problems[0], errors.Forbidden)
+        self.assertIn('restriction', problems[0].user_message.lower())
+
+    def test_queue_jump_stops_at_first_error_and_reports_partial_failure(self):
+        from vinyl_bar import errors
+
+        http = FakeHTTP([
+            make_response(200, {'devices': [{'id': 'fresh-vinyl', 'name': 'Vinyl'}]}),
+            make_response(204),
+            make_response(429, {'error': {'message': 'rate limited'}}, headers={'Retry-After': '12'}),
+        ])
+        ctl = Controller(SpotifyClient(FakeSession(http)), None, Settings(), ImmediateTasks())
+        ctl.state = PlaybackState(True, None, device=Device('old-id', 'Vinyl'))
+        problems, successes = [], []
+        ctl.on('error', problems.append)
+        ctl.on('info', successes.append)
+        queue = [Track(str(i), f'spotify:track:{i}', str(i)) for i in range(4)]
+        with patch.object(ctl, 'refresh_soon'):
+            ctl.jump_in_queue(queue, 3)
+        skips = [call for call in http.calls if call[0] == 'POST']
+        self.assertEqual(len(skips), 2)
+        self.assertTrue(all(call[2]['params']['device_id'] == 'fresh-vinyl' for call in skips))
+        self.assertEqual(successes, [])
+        self.assertEqual(len(problems), 1)
+        self.assertIsInstance(problems[0], errors.RateLimited)
+
     def test_every_panel_playback_write_pins_the_displayed_device(self):
         actions = (
             ('pause', lambda c: c.play_pause()),

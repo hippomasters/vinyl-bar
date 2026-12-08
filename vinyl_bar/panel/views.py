@@ -287,6 +287,7 @@ class TrackListPage(Page):
         self.list = new_list()
         self.body.append(self.list)
         self.tracks: list = []
+        self._next_offset = 0
         self.total = None
         self.has_next = True
         self.loading = False
@@ -328,7 +329,7 @@ class TrackListPage(Page):
         if self.loading or not self.has_next or self.forbidden:
             return
         self.loading = True
-        self.ctx.tasks.run(self._fetch, len(self.tracks), done=self._got, fail=self._failed)
+        self.ctx.tasks.run(self._fetch, self._next_offset, done=self._got, fail=self._failed)
 
     def _got(self, page):
         self.loading = False
@@ -341,14 +342,16 @@ class TrackListPage(Page):
             items = [t if t.album else replace(t, album=self.obj) for t in items]
         self.tracks += items
         self.total = page.total
-        self.has_next = page.has_next and bool(items)
+        next_offset = page.offset + page.limit
+        self.has_next = page.has_next and page.limit > 0 and next_offset > self._next_offset
+        self._next_offset = next_offset
         for i, t in enumerate(items, start):
             sub = _artists(t)
             self.list.append(TrackRow(self.ctx, t, (lambda i=i: self.play_at(i)), sub))
-        if not self.tracks:
+        if not self.tracks and not self.has_next:
             self.body.append(label("No songs here yet", "empty", xalign=0.5))
         self._set_sub()
-        if self.has_next and len(self.tracks) < AUTO_LOAD_MAX and self.kind != "liked":
+        if self.has_next and (not items or (len(self.tracks) < AUTO_LOAD_MAX and self.kind != "liked")):
             self.load_more()
 
     def _failed(self, e):
@@ -387,9 +390,12 @@ class TrackListPage(Page):
             while True:
                 page = self.ctx.ctl.client.saved_tracks(offset, PAGE)
                 tracks.extend(page.items)
-                if not page.has_next or not page.items:
+                next_offset = page.offset + page.limit
+                if not page.has_next or page.limit <= 0 or next_offset <= offset:
                     break
-                offset += len(page.items)
+                # items excludes unavailable/local/null entries. Its length is
+                # not the server's page width, even when an entire page is empty.
+                offset = next_offset
             if from_uri is not None:
                 start = next((i for i, t in enumerate(tracks) if t.uri == from_uri), 0)
                 tracks = tracks[start:]

@@ -21,6 +21,13 @@ from vinyl_bar.private_fs import ensure_private_dir
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 
+class HTTPSOnlyRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith("https://"):
+            raise errors.VinylBarError("Bad cover redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def default_fetch(url: str) -> bytes:
     if url.startswith("fake://"):
         from vinyl_bar import fake
@@ -29,7 +36,8 @@ def default_fetch(url: str) -> bytes:
     if not url.startswith("https://"):
         raise errors.VinylBarError("Bad cover URL")
     try:
-        with urllib.request.urlopen(url, timeout=10) as resp:
+        opener = urllib.request.build_opener(HTTPSOnlyRedirect())
+        with opener.open(url, timeout=10) as resp:
             data = resp.read(MAX_IMAGE_BYTES + 1)
     except urllib.error.HTTPError as e:
         raise errors.ApiError(e.code, "cover") from None
@@ -63,15 +71,17 @@ class CoverCache:
         with self._lock:
             if self._closed:
                 raise errors.VinylBarError("Cover cache is closed")
-        ensure_private_dir(self.dir)
-        path = self.path_for(url)
-        if self.cached(url) is not None:
-            now = time.time()
-            try:
-                os.utime(path, (now, now))  # mark as recently used
-            except OSError:
-                pass
-            return path
+            # Serialize directory preparation with close(): logout must not
+            # delete the cache and then have this worker recreate its directory.
+            ensure_private_dir(self.dir)
+            path = self.path_for(url)
+            if self.cached(url) is not None:
+                now = time.time()
+                try:
+                    os.utime(path, (now, now))  # mark as recently used
+                except OSError:
+                    pass
+                return path
         data = self._fetch(url)
         with self._lock:
             if self._closed:

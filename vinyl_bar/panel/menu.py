@@ -95,7 +95,9 @@ def song_menu(ctx, parent, x, y, track) -> Menu:
     """Play next · Add to queue | Like | Go to album · Go to artist | Open in Spotify."""
     m = Menu(parent, x, y)
     ctl = ctx.ctl
-    m.add("play_next", "Play next", lambda: ctl.add_to_queue(track.uri, "Plays next"))
+    play_next = m.add("play_next", "Play next", lambda: None)
+    play_next.set_sensitive(False)
+    play_next.set_tooltip_text("Spotify's Web API cannot insert a song ahead of queued songs; use Add to queue.")
     m.add("queue_add", "Add to queue", lambda: ctl.add_to_queue(track.uri))
     m.separator()
     like_btn = m.add("heart_outline", "Like", lambda: None)

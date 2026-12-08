@@ -208,6 +208,51 @@ class PanelGtkTest(unittest.TestCase):
         self.assertEqual(len(c[2]["uris"]), 248)
         self.assertEqual(c[2]["uris"][0], page.tracks[0].uri)
 
+    def test_liked_list_pages_use_server_offsets_after_filtered_tracks(self):
+        from vinyl_bar.models import Page
+
+        self.assertTrue(pump(lambda: self.tasks.idle()))
+        track = self.ctl.state.track
+        offsets = []
+
+        def saved(offset=0, limit=50):
+            offsets.append(offset)
+            return Page((track,), 51, offset, 50, offset == 0)
+
+        self.api.saved_tracks = saved
+        self.win.open_liked()
+        page = self.win.navs['library'].top()
+        self.assertTrue(pump(lambda: len(page.tracks) == 1))
+        page.load_more()
+        self.assertTrue(pump(lambda: len(page.tracks) == 2))
+        self.assertEqual(offsets, [0, 50])
+
+    def test_liked_playback_advances_by_server_page_not_filtered_count(self):
+        from vinyl_bar.models import Page
+
+        self.win.open_liked()
+        page = self.win.navs['library'].top()
+        self.assertTrue(pump(lambda: bool(page.tracks)))
+        self.assertTrue(pump(lambda: self.tasks.idle()))
+        track = page.tracks[0]
+        offsets = []
+
+        def saved(offset=0, limit=50):
+            offsets.append(offset)
+            if offset == 0:
+                # A real page can contain only null/unavailable/local items,
+                # which the core mapper filters out of Page.items.
+                return Page((), 51, 0, 50, True)
+            return Page((track,), 51, 50, 50, False)
+
+        self.api.saved_tracks = saved
+        page._play_liked(None)
+        self.assertTrue(pump(lambda: self.tasks.idle()))
+        pump(timeout=0.1)
+        self.assertEqual(offsets, [0, 50])
+        self.assertTrue(pump(lambda: any(c[0] == 'play' for c in self.api.calls)))
+        self.assertEqual([c for c in self.api.calls if c[0] == 'play'][-1][2]['uris'], [track.uri])
+
     def test_followed_playlist_has_clear_notice_and_play_button(self):
         self.assertTrue(pump(lambda: bool(self.win.playlists)))
         pl = next(p for p in self.win.playlists if p.owner_name != "Aditya")
@@ -227,7 +272,10 @@ class PanelGtkTest(unittest.TestCase):
         pump(timeout=0.1)
         self.assertEqual(m.items, ["Play next", "Add to queue", "-", "Like", "-",
                                   "Go to album", "Go to artist", "-", "Open in Spotify"])
-        m.box.get_first_child().emit("clicked")
+        play_next = m.box.get_first_child()
+        self.assertFalse(play_next.get_sensitive())
+        self.assertIn("cannot insert", play_next.get_tooltip_text())
+        play_next.get_next_sibling().emit("clicked")
         self.assertTrue(pump(lambda: any(c[0] == "add_to_queue" for c in self.api.calls)))
 
     def test_control_actions(self):
