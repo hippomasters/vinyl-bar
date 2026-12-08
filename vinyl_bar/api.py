@@ -39,6 +39,17 @@ LIBRARY_BATCH = 40
 SEARCH_TYPES = ("track", "album", "artist", "playlist")
 REPEAT_MODES = ("off", "context", "track")
 
+
+class RestrictionViolated(errors.Forbidden):
+    """Spotify said "Restriction violated" for a player command.
+
+    Stock spotifyd 0.4.2 (librespot) answers every `uris` play with this
+    (librespot PR #1870 fixes it). Context plays still work there.
+    """
+
+    user_message = "Spotify rejected this playback command: restriction violated"
+
+
 _FORBIDDEN_PLAYLIST = (
     "Spotify only shows songs of playlists you own or collaborate on. You can still play it"
 )
@@ -180,6 +191,55 @@ def iter_all(fetch: Callable[..., Page], *args, limit: int = MAX_LIMIT,
         offset = page.offset + page.limit
 
 
+def _track_id(uri: str) -> str | None:
+    parts = uri.split(":") if isinstance(uri, str) else []
+    if len(parts) == 3 and parts[0] == "spotify" and parts[1] == "track" and parts[2]:
+        return parts[2]
+    return None
+
+
+def play_tracks_with_fallback(client, uris: list[str], offset_uri: str | None = None,
+                              device_id: str | None = None,
+                              context_uri: str | None = None) -> str:
+    """Play songs on a device; work around players that refuse `uris` plays.
+
+    First a normal `uris` play. If the device answers "Restriction
+    violated" (stock spotifyd), retry once as a context play starting at
+    the chosen song: `context_uri` when the songs come from a known list
+    (playlist, album, Liked Songs), otherwise the song's own album. The
+    device is remembered for the life of `client`, so later plays go
+    straight to the context play.
+
+    Returns "uris", "context" or "album" (how it played). Raises the error
+    of the play that failed; it never returns after a failed retry.
+    `client` needs play(), track() and may hold a `_uris_blocked` set.
+    """
+    uris = list(uris or [])
+    if not uris:
+        raise ValueError("no songs to play")
+    start = offset_uri or uris[0]
+    blocked = client.__dict__.setdefault("_uris_blocked", set())
+    first_error: Exception | None = None
+    if device_id not in blocked:
+        try:
+            client.play(device_id=device_id, uris=uris, offset_uri=offset_uri)
+            return "uris"
+        except RestrictionViolated as exc:
+            blocked.add(device_id)
+            first_error = exc
+    if context_uri:
+        client.play(device_id=device_id, context_uri=context_uri, offset_uri=start)
+        return "context"
+    tid = _track_id(start)
+    if tid is None:
+        raise first_error or RestrictionViolated()
+    album = client.track(tid).album
+    if album is None or not album.uri:
+        raise first_error or RestrictionViolated()
+    client.play(device_id=device_id, context_uri=album.uri, offset_uri=start)
+    return "album"
+
+
 # ----------------------------------------------------------------- client
 
 
@@ -287,7 +347,7 @@ class SpotifyClient:
                 raise errors.PremiumRequired()
             if path.startswith("/me/player") and (reason == "RESTRICTION_VIOLATED"
                     or "restriction violated" in message.lower()):
-                raise errors.Forbidden("Spotify rejected this playback command: restriction violated")
+                raise RestrictionViolated()
             raise errors.Forbidden(forbidden_message)
         if status == 404 and path.startswith("/me/player"):
             raise errors.DeviceNotFound()
@@ -385,6 +445,12 @@ class SpotifyClient:
         return self._paged(f"/playlists/{_q(id)}/items", offset, limit, item,
                            forbidden_message=_FORBIDDEN_PLAYLIST)
 
+    def track(self, id: str) -> Track:  # noqa: A002
+        t = _track(self._request("GET", f"/tracks/{_q(id)}"))
+        if t is None:
+            raise errors.ApiError(200, "bad response from Spotify")
+        return t
+
     def album(self, id: str) -> Album:  # noqa: A002
         return _album(self._request("GET", f"/albums/{_q(id)}") or {})
 
@@ -453,6 +519,16 @@ class SpotifyClient:
                 body["offset"] = {"position": max(0, int(offset_position))}
             body["position_ms"] = max(0, int(position_ms))
         self._command("PUT", "/me/player/play", {"device_id": device_id}, body)
+
+    def uris_blocked(self, device_id: str | None) -> bool:
+        """True if this device refused a `uris` play earlier in this session."""
+        return device_id in getattr(self, "_uris_blocked", ())
+
+    def play_tracks(self, uris: list[str], offset_uri: str | None = None,
+                    device_id: str | None = None, context_uri: str | None = None) -> str:
+        """Play a list of songs; see play_tracks_with_fallback()."""
+        return play_tracks_with_fallback(self, uris, offset_uri=offset_uri,
+                                         device_id=device_id, context_uri=context_uri)
 
     def pause(self, device_id: str | None = None) -> None:
         self._command("PUT", "/me/player/pause", {"device_id": device_id})

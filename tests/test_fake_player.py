@@ -88,6 +88,20 @@ class FakePlayerTest(unittest.TestCase):
         self.assertTrue(p.spotifyd_running())
         self.assertEqual(p.state().status, "Stopped")
 
+    def test_can_start_player_and_running_alias(self):
+        p = FakePlayer()
+        self.assertTrue(p.can_start_player())
+        p.can_start = False
+        self.assertFalse(p.can_start_player())
+        self.assertFalse(p.player_running())
+        self.assertTrue(FakePlayer(SONG).player_running())
+
+    def test_other_player_from_env(self):
+        p = FakePlayer.from_env({"VINYL_BAR_FAKE_STATE": "off", "VINYL_BAR_FAKE_PLAYER": "other"})
+        self.assertFalse(p.can_start_player())
+        p = FakePlayer.from_env({"VINYL_BAR_FAKE_STATE": "off"})
+        self.assertTrue(p.can_start_player())
+
 
 if __name__ == "__main__":
     unittest.main()

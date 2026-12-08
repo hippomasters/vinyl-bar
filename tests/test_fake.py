@@ -156,6 +156,49 @@ class FakePlaybackTest(unittest.TestCase):
         self.assertEqual(st.track.uri, t.uri)
         self.assertIsNone(st.context_uri)
 
+    def test_track_lookup(self):
+        t = self.sp.saved_tracks(0, 5).items[2]
+        self.assertEqual(self.sp.track(t.id), t)
+        with self.assertRaises(errors.ApiError):
+            self.sp.track("nope")
+
+    def test_play_tracks_on_a_normal_player_uses_uris(self):
+        t = self.sp.saved_tracks(0, 5).items[2]
+        self.assertEqual(self.sp.play_tracks([t.uri], device_id=self.sp.find_device("Vinyl").id), "uris")
+        self.assertIsNone(self.sp.playback_state().context_uri)
+
+    def test_stock_spotifyd_refuses_uris_and_falls_back_to_album(self):
+        from vinyl_bar import api
+
+        sp = FakeSpotify(uris_restricted=True)
+        t = sp.saved_tracks(0, 5).items[2]
+        dev = sp.find_device("Vinyl").id
+        with self.assertRaises(api.RestrictionViolated):
+            sp.play(device_id=dev, uris=[t.uri])
+        self.assertEqual(sp.play_tracks([t.uri], device_id=dev), "album")
+        st = sp.playback_state()
+        self.assertEqual((st.track.uri, st.context_uri), (t.uri, t.album.uri))
+        self.assertTrue(sp.uris_blocked(dev))
+        sp.play(device_id=dev, context_uri=t.album.uri)  # context plays still work
+
+    def test_stock_spotifyd_list_from_liked_uses_liked_context(self):
+        sp = FakeSpotify(uris_restricted=True)
+        items = sp.saved_tracks(0, 10).items
+        how = sp.play_tracks([x.uri for x in items[3:]], device_id=sp.find_device("Vinyl").id,
+                             context_uri=sp.liked_context_uri())
+        self.assertEqual(how, "context")
+        st = sp.playback_state()
+        self.assertEqual((st.track.uri, st.context_uri), (items[3].uri, sp.liked_context_uri()))
+
+    def test_stock_spotifyd_from_env(self):
+        import os
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"VINYL_BAR_FAKE_STOCK_SPOTIFYD": "1"}):
+            self.assertTrue(FakeSpotify().uris_restricted)
+        with mock.patch.dict(os.environ, {"VINYL_BAR_FAKE_STOCK_SPOTIFYD": ""}):
+            self.assertFalse(FakeSpotify().uris_restricted)
+
     def test_like_unlike(self):
         uri = self.sp.playback_state().track.uri
         self.sp.library_remove([uri])

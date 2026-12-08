@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import os
 import threading
 import time
 from dataclasses import replace
@@ -251,8 +252,14 @@ class FakeSpotify:
     """Implements the SpotifyClient surface from docs/INTERFACE.md."""
 
     def __init__(self, session_provider=None, *, clock=time.monotonic, scenario: str = "playing",
-                 delay: float = 0.0):
+                 delay: float = 0.0, uris_restricted: bool | None = None):
         self._lock = threading.RLock()
+        # Act like stock spotifyd 0.4.2: `uris` plays fail with "Restriction
+        # violated". Default from VINYL_BAR_FAKE_STOCK_SPOTIFYD=1.
+        if uris_restricted is None:
+            uris_restricted = os.environ.get("VINYL_BAR_FAKE_STOCK_SPOTIFYD") == "1"
+        self.uris_restricted = bool(uris_restricted)
+        self._uris_blocked: set = set()
         self._clock = clock
         self._failures: list[list] = []  # [method, exc, times_left]
         self.calls: list[tuple] = []
@@ -479,6 +486,10 @@ class FakeSpotify:
         raise errors.ApiError(404, "Album not found")
 
     @_api
+    def track(self, id: str) -> Track:  # noqa: A002
+        return self._track_by_uri(f"spotify:track:{id}")
+
+    @_api
     def album_tracks(self, id: str, offset: int = 0, limit: int = 50) -> Page:
         if id not in self._d["album_tracks"]:
             raise errors.ApiError(404, "Album not found")
@@ -552,6 +563,10 @@ class FakeSpotify:
             self._has_playback = True
             self._since = self._clock()
             return
+        if uris is not None and self.uris_restricted:
+            from vinyl_bar.api import RestrictionViolated
+
+            raise RestrictionViolated()
         cur = self._current()
         if context_uri is not None:
             order = self._context_tracks(context_uri)
@@ -575,6 +590,18 @@ class FakeSpotify:
         self._has_playback = True
         self._playing = True
         self._set_progress(position_ms)
+
+    def uris_blocked(self, device_id) -> bool:
+        return device_id in self._uris_blocked
+
+    def play_tracks(self, uris, offset_uri=None, device_id=None, context_uri=None) -> str:
+        from vinyl_bar.api import play_tracks_with_fallback
+
+        with self._lock:
+            self.calls.append(("play_tracks", (list(uris),), {
+                "offset_uri": offset_uri, "device_id": device_id, "context_uri": context_uri}))
+            return play_tracks_with_fallback(self, uris, offset_uri=offset_uri,
+                                             device_id=device_id, context_uri=context_uri)
 
     def _target(self, device_id):
         if device_id is not None:

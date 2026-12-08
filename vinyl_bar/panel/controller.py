@@ -16,6 +16,15 @@ TICK_MS = 250
 VOLUME_DEBOUNCE_MS = 150
 REFRESH_AFTER_ACTION_MS = 450
 
+# Shown once per panel when the player refuses single-song plays (stock
+# spotifyd) and the song is played from its album / its list instead.
+FALLBACK_ALBUM_INFO = "This player can't start single songs; playing from the album instead."
+FALLBACK_LIST_INFO = "This player can't start single songs; playing from the list instead."
+# Second line of the "Player is not running" state, and whether to offer the
+# start button (`systemctl --user start spotifyd`).
+OFF_HINT_SPOTIFYD = ("spotifyd is stopped.", True)
+OFF_HINT_OTHER = ("Start your Spotify player.", False)
+
 
 class Controller:
     def __init__(self, client, player, settings, tasks):
@@ -39,6 +48,9 @@ class Controller:
         self._paused_until = 0.0  # rate limit back-off
         self._unsub = None
         self._stopped = False
+        self._fallback_told = False
+        self._off_hint = OFF_HINT_SPOTIFYD
+        self._off_hint_sent = None
 
     # ---- events ------------------------------------------------------------
     def on(self, event: str, cb) -> None:
@@ -89,15 +101,39 @@ class Controller:
 
         def fetch():
             running = self.player.spotifyd_running()
-            return running, self.client.playback_state(), time.monotonic()
+            hint = None if running else self._read_off_hint()
+            return running, self.client.playback_state(), time.monotonic(), hint
 
         self.tasks.run(fetch, done=self._apply, fail=self._poll_failed, key="poll")
+
+    def _read_off_hint(self):
+        """Worker thread: may run systemctl, so never on GTK's thread."""
+        check = getattr(self.player, "can_start_player", None)
+        if check is None:
+            return OFF_HINT_SPOTIFYD
+        try:
+            return OFF_HINT_SPOTIFYD if check() else OFF_HINT_OTHER
+        except Exception:  # noqa: BLE001 - a hint must never break polling
+            return OFF_HINT_SPOTIFYD
+
+    def off_hint(self) -> tuple[str, bool]:
+        """(second line, show start button) for the "Player is not running" state."""
+        return self._off_hint
+
+    def _set_off_hint(self, hint) -> None:
+        self._off_hint = hint
+        if hint != self._off_hint_sent:
+            self._off_hint_sent = hint
+            self.emit("player-hint", *hint)
 
     def refresh_soon(self, ms: int = REFRESH_AFTER_ACTION_MS) -> None:
         GLib.timeout_add(ms, self._poll_once)
 
     def _apply(self, result) -> None:
-        running, st, at = result
+        running, st, at, *rest = result
+        hint = rest[0] if rest else None
+        if hint is not None:
+            self._set_off_hint(hint)
         on_other_device = (st is not None and st.device is not None
                            and st.device.name != self.settings.device_name and st.is_playing)
         mode = "normal" if running or on_other_device else "off"
@@ -332,11 +368,29 @@ class Controller:
         else:
             self._play(context_uri=context_uri, offset_position=0)
 
-    def play_uris(self, uris: list[str], offset_uri: str | None = None) -> None:
-        if offset_uri:
-            self._play(uris=list(uris), offset_uri=offset_uri)
-        else:
-            self._play(uris=list(uris))
+    def play_uris(self, uris: list[str], offset_uri: str | None = None,
+                  context_uri: str | None = None) -> None:
+        """Play songs. `context_uri` names the list they come from (playlist,
+        album, Liked Songs), if known; players that cannot start single songs
+        (stock spotifyd) then play that list, else the song's album."""
+        uris = list(uris)
+        play_tracks = getattr(self.client, "play_tracks", None)
+
+        def run(*, device_id):
+            if play_tracks is None:  # older/stub clients
+                kw = {"offset_uri": offset_uri} if offset_uri else {}
+                self.client.play(device_id=device_id, uris=uris, **kw)
+                return "uris"
+            return play_tracks(uris, offset_uri=offset_uri, device_id=device_id,
+                               context_uri=context_uri)
+
+        self._device_act(run, done=self._played)
+        self.refresh_soon(1000)
+
+    def _played(self, how) -> None:
+        if how in ("album", "context") and not self._fallback_told:
+            self._fallback_told = True
+            self.emit("info", FALLBACK_ALBUM_INFO if how == "album" else FALLBACK_LIST_INFO)
 
     def add_to_queue(self, uri: str, message: str = "Added to queue") -> None:
         self._device_act(self.client.add_to_queue, uri, refresh=False,

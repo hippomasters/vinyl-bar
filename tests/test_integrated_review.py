@@ -27,9 +27,7 @@ class ImmediateTasks:
 
 
 class DeviceIntegrationTest(unittest.TestCase):
-    def test_saved_track_uri_is_sent_unchanged_and_restriction_is_reported(self):
-        from vinyl_bar import errors
-
+    def _restricted_setup(self, *after):
         uri = 'spotify:track:4iV5W9uYEdYUVa79Axb7Rh'
         http = FakeHTTP([
             make_response(200, {'items': [{'track': {'id': uri.rsplit(':', 1)[1],
@@ -38,6 +36,7 @@ class DeviceIntegrationTest(unittest.TestCase):
             make_response(200, {'devices': [{'id': 'vinyl', 'name': 'Vinyl'}]}),
             make_response(403, {'error': {'message': 'Player command failed: Restriction violated',
                                        'reason': 'UNKNOWN'}}),
+            *after,
         ])
         client = SpotifyClient(FakeSession(http))
         track = client.saved_tracks().items[0]
@@ -50,7 +49,32 @@ class DeviceIntegrationTest(unittest.TestCase):
         ctl.on('info', successes.append)
         with patch.object(ctl, 'refresh_soon'):
             ctl.play_uris([track.uri])
-        self.assertEqual(http.calls[-1][2]['json']['uris'], [uri])
+        return http, uri, ctl, problems, successes
+
+    def test_restricted_song_is_retried_from_its_album(self):
+        song = {'id': '4iV5W9uYEdYUVa79Axb7Rh', 'uri': 'spotify:track:4iV5W9uYEdYUVa79Axb7Rh',
+                'name': 'Saved song', 'type': 'track',
+                'album': {'id': 'al', 'uri': 'spotify:album:al', 'name': 'A'}}
+        http, uri, ctl, problems, successes = self._restricted_setup(
+            make_response(200, song), make_response(204))
+        self.assertEqual(http.calls[2][2]['json']['uris'], [uri])
+        self.assertEqual(http.calls[-1][2]['json'], {'context_uri': 'spotify:album:al',
+                                                     'offset': {'uri': uri}, 'position_ms': 0})
+        self.assertEqual(problems, [])
+        self.assertEqual(successes, ["This player can't start single songs; playing from the album instead."])
+
+    def test_saved_track_uri_is_sent_unchanged_and_restriction_is_reported(self):
+        from vinyl_bar import errors
+
+        # The album retry is refused too: report it, never claim success.
+        song = {'id': '4iV5W9uYEdYUVa79Axb7Rh', 'uri': 'spotify:track:4iV5W9uYEdYUVa79Axb7Rh',
+                'name': 'Saved song', 'type': 'track',
+                'album': {'id': 'al', 'uri': 'spotify:album:al', 'name': 'A'}}
+        http, uri, ctl, problems, successes = self._restricted_setup(
+            make_response(200, song),
+            make_response(403, {'error': {'message': 'Player command failed: Restriction violated',
+                                          'reason': 'UNKNOWN'}}))
+        self.assertEqual(http.calls[2][2]['json']['uris'], [uri])
         self.assertEqual(ctl.state.track.name, 'Old')
         self.assertEqual(successes, [])
         self.assertEqual(len(problems), 1)

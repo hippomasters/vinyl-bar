@@ -613,5 +613,131 @@ class EnsureDeviceTests(Base):
             c.ensure_vinyl_device(Settings(device_name="Kitchen"))
 
 
+# ----------------------------------------------------------------- stock spotifyd fallback
+
+# Exactly what stock spotifyd 0.4.2 returns for a `uris` play (measured).
+RESTRICTED = {"error": {"status": 403, "message": "Player command failed: Restriction violated",
+                        "reason": "UNKNOWN"}}
+
+
+def restricted():
+    return make_response(403, RESTRICTED)
+
+
+class FallbackTests(Base):
+    def test_restriction_is_its_own_forbidden_error(self):
+        c = self.client(restricted())
+        with self.assertRaises(api.RestrictionViolated) as cm:
+            c.play(device_id="dv", uris=["spotify:track:t1"])
+        self.assertIsInstance(cm.exception, errors.Forbidden)
+
+    def test_other_403_is_not_a_restriction(self):
+        c = self.client(make_response(403, {"error": {"message": "Not allowed", "reason": "UNKNOWN"}}))
+        with self.assertRaises(errors.Forbidden) as cm:
+            c.play(device_id="dv", uris=["spotify:track:t1"])
+        self.assertNotIsInstance(cm.exception, api.RestrictionViolated)
+
+    def test_track_lookup(self):
+        c = self.client(make_response(200, track(3)))
+        t = c.track("t3")
+        self.assertEqual((t.uri, t.album.uri), ("spotify:track:t3", "spotify:album:al1"))
+        self.assertEqual(self.call()[:2], ("GET", "/tracks/t3"))
+
+    def test_uris_play_that_works_is_used_as_is(self):
+        c = self.client(make_response(204))
+        how = c.play_tracks(["spotify:track:t1"], device_id="dv")
+        self.assertEqual(how, "uris")
+        self.assertEqual(len(self.http.calls), 1)
+        self.assertEqual(self.call()[3]["json"]["uris"], ["spotify:track:t1"])
+
+    def test_single_song_falls_back_to_its_album(self):
+        c = self.client(restricted(), make_response(200, track(1)), make_response(204))
+        how = c.play_tracks(["spotify:track:t1"], device_id="dv")
+        self.assertEqual(how, "album")
+        self.assertEqual(self.call(1)[:2], ("GET", "/tracks/t1"))
+        method, path, params, kw = self.call(2)
+        self.assertEqual((method, path, params["device_id"]), ("PUT", "/me/player/play", "dv"))
+        self.assertEqual(kw["json"], {"context_uri": "spotify:album:al1",
+                                      "offset": {"uri": "spotify:track:t1"}, "position_ms": 0})
+
+    def test_list_starts_album_at_the_chosen_song(self):
+        c = self.client(restricted(), make_response(200, track(2)), make_response(204))
+        how = c.play_tracks(["spotify:track:t1", "spotify:track:t2", "spotify:track:t3"],
+                            offset_uri="spotify:track:t2", device_id="dv")
+        self.assertEqual(how, "album")
+        self.assertEqual(self.call(1)[1], "/tracks/t2")
+        self.assertEqual(self.call(2)[3]["json"]["offset"], {"uri": "spotify:track:t2"})
+
+    def test_list_from_known_context_uses_that_context(self):
+        c = self.client(restricted(), make_response(204))
+        how = c.play_tracks(["spotify:track:t1", "spotify:track:t2"], device_id="dv",
+                            context_uri="spotify:user:me:collection")
+        self.assertEqual(how, "context")
+        self.assertEqual(len(self.http.calls), 2)
+        self.assertEqual(self.call(1)[3]["json"], {"context_uri": "spotify:user:me:collection",
+                                                   "offset": {"uri": "spotify:track:t1"},
+                                                   "position_ms": 0})
+
+    def test_device_is_remembered_and_next_play_skips_uris(self):
+        c = self.client(restricted(), make_response(200, track(1)), make_response(204),
+                        make_response(200, track(2)), make_response(204))
+        c.play_tracks(["spotify:track:t1"], device_id="dv")
+        self.assertTrue(c.uris_blocked("dv"))
+        self.assertFalse(c.uris_blocked("other"))
+        how = c.play_tracks(["spotify:track:t2"], device_id="dv")
+        self.assertEqual(how, "album")
+        self.assertEqual([self.call(i)[1] for i in range(3, 5)], ["/tracks/t2", "/me/player/play"])
+        self.assertEqual(len(self.http.calls), 5)
+
+    def test_other_device_still_tries_uris(self):
+        c = self.client(restricted(), make_response(200, track(1)), make_response(204),
+                        make_response(204))
+        c.play_tracks(["spotify:track:t1"], device_id="dv")
+        self.assertEqual(c.play_tracks(["spotify:track:t1"], device_id="phone"), "uris")
+        self.assertEqual(self.call(3)[3]["json"]["uris"], ["spotify:track:t1"])
+
+    def test_failed_retry_is_reported_not_success(self):
+        c = self.client(restricted(), make_response(200, track(1)), restricted())
+        with self.assertRaises(errors.Forbidden):
+            c.play_tracks(["spotify:track:t1"], device_id="dv")
+        c = self.client(restricted(), make_response(200, track(1)),
+                        make_response(404, {"error": {"message": "Device not found"}}))
+        with self.assertRaises(errors.DeviceNotFound):
+            c.play_tracks(["spotify:track:t1"], device_id="dv")
+
+    def test_song_without_album_reports_the_restriction(self):
+        c = self.client(restricted(), make_response(200, track(1, album=None)))
+        with self.assertRaises(api.RestrictionViolated):
+            c.play_tracks(["spotify:track:t1"], device_id="dv")
+        self.assertEqual(len(self.http.calls), 2)
+
+    def test_non_track_uri_reports_the_restriction(self):
+        c = self.client(restricted())
+        with self.assertRaises(api.RestrictionViolated):
+            c.play_tracks(["spotify:episode:e1"], device_id="dv")
+        self.assertEqual(len(self.http.calls), 1)
+
+    def test_track_lookup_failure_reports_that_error(self):
+        c = self.client(restricted(), requests.ConnectionError("down"))
+        with self.assertRaises(errors.NoConnection):
+            c.play_tracks(["spotify:track:t1"], device_id="dv")
+
+    def test_other_errors_are_not_retried(self):
+        for resp, exc in ((make_response(403, {"error": {"message": "x", "reason": "PREMIUM_REQUIRED"}}),
+                           errors.PremiumRequired),
+                          (make_response(404, {"error": {"message": "no"}}), errors.DeviceNotFound),
+                          (make_response(500, {}), errors.ApiError)):
+            with self.subTest(exc=exc):
+                c = self.client(resp)
+                with self.assertRaises(exc):
+                    c.play_tracks(["spotify:track:t1"], device_id="dv")
+                self.assertEqual(len(self.http.calls), 1)
+                self.assertFalse(c.uris_blocked("dv"))
+
+    def test_empty_list_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.client().play_tracks([], device_id="dv")
+
+
 if __name__ == "__main__":
     unittest.main()

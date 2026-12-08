@@ -31,18 +31,27 @@ class FakePlayer:
         self.calls: list[tuple] = []
         # method name -> exception to raise, e.g. fail["next"] = PlayerNotRunning()
         self.fail: dict[str, BaseException] = {}
+        # Whether `systemctl --user start spotifyd` can start the player.
+        self.can_start = True
 
     @classmethod
     def from_env(cls, env=None) -> "FakePlayer":
         """Demo player for VINYL_BAR_FAKE=1. VINYL_BAR_FAKE_STATE picks
         playing (default), paused, stopped or off."""
         import os
-        name = (env if env is not None else os.environ).get("VINYL_BAR_FAKE_STATE", "playing")
+        env = env if env is not None else os.environ
+        name = env.get("VINYL_BAR_FAKE_STATE", "playing")
+        # VINYL_BAR_FAKE_PLAYER=other: a player that systemd cannot start
+        # (e.g. the official Spotify app), so the panel shows no start button.
+        can_start = env.get("VINYL_BAR_FAKE_PLAYER", "spotifyd") != "other"
         if name == "off":
-            return cls(LocalState(status="Off"))
-        if name == "stopped":
-            return cls(LocalState(status="Stopped", volume=0.6))
-        return cls(dataclasses.replace(DEMO, status="Paused" if name == "paused" else "Playing"))
+            p = cls(LocalState(status="Off"))
+        elif name == "stopped":
+            p = cls(LocalState(status="Stopped", volume=0.6))
+        else:
+            p = cls(dataclasses.replace(DEMO, status="Paused" if name == "paused" else "Playing"))
+        p.can_start = can_start
+        return p
 
     # --- test helpers -------------------------------------------------
     def set_state(self, state: LocalState, running: bool | None = None, notify: bool = True) -> None:
@@ -82,6 +91,13 @@ class FakePlayer:
     def spotifyd_running(self) -> bool:
         self._check("spotifyd_running")
         return self._running
+
+    def player_running(self) -> bool:
+        return self.spotifyd_running()
+
+    def can_start_player(self) -> bool:
+        self._check("can_start_player")
+        return self.can_start
 
     def mpris_name(self) -> str | None:
         self._check("mpris_name")
