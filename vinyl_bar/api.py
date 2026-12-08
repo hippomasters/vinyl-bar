@@ -55,9 +55,17 @@ def _int(value: Any, default: int = 0) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else default
 
 
+def _list(value: Any) -> list:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise errors.ApiError(200, "bad response from Spotify")
+    return value
+
+
 def _images(data: Any) -> tuple[Image, ...]:
     out = []
-    for img in data or ():
+    for img in _list(data):
         if isinstance(img, dict) and img.get("url"):
             out.append(Image(img["url"], img.get("width"), img.get("height")))
     return tuple(out)
@@ -68,7 +76,7 @@ def _artist(d: dict) -> Artist:
 
 
 def _artists(data: Any) -> tuple[Artist, ...]:
-    return tuple(_artist(a) for a in data or () if isinstance(a, dict))
+    return tuple(_artist(a) for a in _list(data) if isinstance(a, dict))
 
 
 def _album(d: dict) -> Album:
@@ -100,6 +108,8 @@ def _track(d: Any) -> Track | None:
 
 def _playlist(d: dict) -> Playlist:
     owner = d.get("owner") or {}
+    if not isinstance(owner, dict):
+        raise errors.ApiError(200, "bad response from Spotify")
     count = d.get("items") or d.get("tracks") or {}
     return Playlist(
         id=_str(d.get("id")),
@@ -128,7 +138,7 @@ def _page(data: Any, mapper: Callable[[Any], Any]) -> Page:
     if not isinstance(data, dict):
         return Page()
     items = []
-    for raw in data.get("items") or ():
+    for raw in _list(data.get("items")):
         item = mapper(raw)
         if item is not None:
             items.append(item)
@@ -304,7 +314,7 @@ class SpotifyClient:
 
     def devices(self) -> list[Device]:
         data = self._request("GET", "/me/player/devices") or {}
-        return [d for d in (_device(x) for x in data.get("devices") or ()) if d is not None]
+        return [d for d in (_device(x) for x in _list(data.get("devices"))) if d is not None]
 
     def find_device(self, name: str) -> Device:
         wanted = name.strip().casefold()
@@ -316,14 +326,14 @@ class SpotifyClient:
     def queue(self) -> tuple[Track | None, list[Track]]:
         data = self._request("GET", "/me/player/queue") or {}
         current = _track(data.get("currently_playing"))
-        upcoming = [t for t in (_track(x) for x in data.get("queue") or ()) if t is not None]
+        upcoming = [t for t in (_track(x) for x in _list(data.get("queue"))) if t is not None]
         return current, upcoming
 
     def recently_played(self, limit: int = 20) -> list[Track]:
         data = self._request("GET", "/me/player/recently-played",
                              {"limit": _clamp(limit, 1, MAX_LIMIT)}) or {}
         out = []
-        for item in data.get("items") or ():
+        for item in _list(data.get("items")):
             t = _track(item.get("track")) if isinstance(item, dict) else None
             if t is not None:
                 out.append(t)

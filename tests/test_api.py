@@ -128,6 +128,20 @@ class TransportTests(Base):
                 with self.assertRaises(errors.ApiError):
                     c.devices()
 
+    def test_wrong_nested_shapes_are_api_errors(self):
+        cases = (("album", ("al1",), ALBUM | {"images": 42}),
+                 ("album", ("al1",), ALBUM | {"artists": 42}),
+                 ("my_playlists", (), paging([{"id": "p", "owner": [1]}])),
+                 ("saved_tracks", (), {"items": 42}),
+                 ("devices", (), {"devices": 42}),
+                 ("queue", (), {"queue": 42}),
+                 ("recently_played", (), {"items": 42}))
+        for method, args, body in cases:
+            with self.subTest(method=method, body=body):
+                c = self.client(make_response(200, body))
+                with self.assertRaises(errors.ApiError):
+                    getattr(c, method)(*args)
+
     def test_library_contains_rejects_non_boolean_values(self):
         c = self.client(make_response(200, ["false"]))
         with self.assertRaises(errors.ApiError):
