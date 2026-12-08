@@ -80,15 +80,16 @@ user_tests() {
 
     log "full suite under headless sway"
     start_sway
+    python3 packaging/ci/gui_check.py
     dbus-run-session -- python3 -m unittest discover -s tests -v 2>&1 | tee /tmp/suite.log
-    grep -qE '^(OK|FAILED)' /tmp/suite.log
     if ! grep -qE '^OK' /tmp/suite.log; then exit 1; fi
-    gui_ok=$(grep -cE 'test_panel_gui\..* \.\.\. ok$' /tmp/suite.log || true)
-    gui_skip=$(grep -cE 'test_panel_gui\..* \.\.\. skipped' /tmp/suite.log || true)
-    echo "GUI tests: $gui_ok ok, $gui_skip skipped"
-    echo "All skipped tests:"; grep -E '\.\.\. skipped' /tmp/suite.log || echo "  (none)"
-    if [ "$gui_ok" -eq 0 ] || [ "$gui_skip" -ne 0 ]; then
-        echo "GUI tests did not run under sway"; exit 1
+    echo "Skipped tests:"; grep -E '\.\.\. skipped' /tmp/suite.log || echo "  (none)"
+
+    log "GUI tests alone (must run, none skipped)"
+    dbus-run-session -- python3 -m unittest discover -s tests -p test_panel_gui.py \
+        2>&1 | tee /tmp/gui.log
+    if ! grep -qE '^Ran [1-9][0-9]* tests' /tmp/gui.log || [ "$(tail -n 1 /tmp/gui.log)" != OK ]; then
+        echo "GUI tests did not all run under sway"; exit 1
     fi
 
     log "make install PREFIX=\$HOME/.local"
