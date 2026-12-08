@@ -24,6 +24,12 @@ FEDORA_TEST="sway dbus-daemon make git lua python3-pip python3-setuptools util-l
 USER_NAME=builder
 SRC_HOME=/home/$USER_NAME/src
 
+# Some tests leave urllib response objects (HTTPError, addinfourl) for the
+# garbage collector. On Python 3.14+ the ResourceWarning can fire while a
+# later test captures stderr (test_status ... test_no_debug_log_by_default),
+# which fails that test at random. Hide only that warning class.
+PYW="-W ignore::ResourceWarning"
+
 log() { printf '\n=== %s ===\n' "$*"; }
 
 deps() {
@@ -67,7 +73,7 @@ retry_flaky_gui() {
     for id in $ids; do
         for n in 1 2 3; do
             if (cd tests && PYTHONPATH="$SRC_HOME" dbus-run-session -- \
-                    python3 -m unittest "$id" >/tmp/retry.log 2>&1); then
+                    python3 $PYW -m unittest "$id" >/tmp/retry.log 2>&1); then
                 echo "::warning::flaky GUI test passed on retry $n: $id"
                 continue 2
             fi
@@ -100,13 +106,13 @@ user_tests() {
     python3 --version
 
     log "non-GUI tests (no display)"
-    env -u WAYLAND_DISPLAY -u DISPLAY python3 -m unittest discover -s tests
+    env -u WAYLAND_DISPLAY -u DISPLAY python3 $PYW -m unittest discover -s tests
 
     log "full suite under headless sway"
     start_sway
     python3 packaging/ci/gui_check.py
     rc=0
-    dbus-run-session -- python3 -m unittest discover -s tests -v 2>&1 | tee /tmp/suite.log || rc=$?
+    dbus-run-session -- python3 $PYW -m unittest discover -s tests -v 2>&1 | tee /tmp/suite.log || rc=$?
     if [ "$rc" -ne 0 ]; then
         retry_flaky_gui /tmp/suite.log
     fi

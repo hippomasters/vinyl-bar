@@ -32,8 +32,9 @@ build() {
 
 check() {
     cd "$_pkgname"
-    # GUI tests skip themselves when there is no display.
-    python -m unittest discover -s tests
+    # GUI tests skip themselves when there is no display. ResourceWarnings
+    # from leaked test HTTP responses can land in a test that reads stderr.
+    python -W ignore::ResourceWarning -m unittest discover -s tests
 }
 
 package() {
