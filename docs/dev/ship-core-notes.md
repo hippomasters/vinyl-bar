@@ -68,7 +68,7 @@ Known flaky panel tests (not changed here; both also seen on `main` 5e8b6a4 or e
 - The fallback against a real stock spotifyd (only the measured 403 body and the measured context play behaviour are used, through mocks/fakes).
 - `GET /tracks/{id}` in Development Mode (assumed allowed, like `/albums/{id}`).
 - The official Spotify client and Identity matching on a real desktop (only fake and private-bus D-Bus tests).
-- `systemctl --user show` output on the owner's host.
+- `systemctl --user show` output on a real host.
 - `vinyl-bar doctor` was run here in the sandbox only (not logged in, no Waybar, no spotifyd); `--test-playback` only against the fake.
-- `INTERFACE.md` was not updated (coordinator-owned); the new API above should go there.
+- `INTERFACE.md` was not updated (coordinator-owned); the new API above should go there. (Done later: `docs/dev/INTERFACE.md` v0.2.)
 - The local-first path against real spotifyd during a real outage (tested with a fake player and a private D-Bus service that implements `SetPosition`/`PlayPause`). spotifyd's `SetPosition` support is assumed from MPRIS; if it refuses, the panel falls back to the Web API.
