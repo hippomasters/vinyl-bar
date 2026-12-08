@@ -1,0 +1,258 @@
+"""Packaging checks: pyproject.toml, Makefile install/uninstall, PKGBUILD.
+
+Runs from a git clone. Steps that need a tool (make, bash, pip with
+setuptools) skip when the tool is missing.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PKGBUILD = ROOT / "packaging/arch/PKGBUILD"
+SRCINFO = ROOT / "packaging/arch/.SRCINFO"
+WORKFLOW = ROOT / ".github/workflows/tests.yml"
+
+
+def _version() -> str:
+    text = (ROOT / "vinyl_bar/__init__.py").read_text()
+    return re.search(r'^__version__ = "([^"]+)"$', text, re.M).group(1)
+
+
+def _package_files() -> set[str]:
+    out = set()
+    for p in (ROOT / "vinyl_bar").rglob("*"):
+        if p.is_file() and "__pycache__" not in p.parts and p.suffix in (".py", ".css"):
+            out.add(p.relative_to(ROOT).as_posix())
+    return out
+
+
+def _contrib_files() -> set[str]:
+    return {p.relative_to(ROOT).as_posix() for p in (ROOT / "contrib").rglob("*") if p.is_file()}
+
+
+class PyprojectTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = tomllib.loads((ROOT / "pyproject.toml").read_text())
+
+    def test_metadata(self):
+        proj = self.data["project"]
+        self.assertEqual(proj["name"], "vinyl-bar")
+        self.assertEqual(proj["requires-python"], ">=3.11")
+        self.assertEqual(proj["dependencies"], ["requests"])
+        self.assertEqual(proj["scripts"], {"vinyl-bar": "vinyl_bar.cli:main"})
+        self.assertIn("version", proj["dynamic"])
+        self.assertEqual(self.data["tool"]["setuptools"]["dynamic"]["version"],
+                         {"attr": "vinyl_bar.__version__"})
+
+    def test_no_gi_on_pip(self):
+        deps = " ".join(self.data["project"]["dependencies"]).lower()
+        for name in ("pygobject", "gi", "pycairo"):
+            self.assertNotIn(name, deps.split())
+
+    def test_every_package_is_listed(self):
+        listed = set(self.data["tool"]["setuptools"]["packages"])
+        found = {p.parent.relative_to(ROOT).as_posix().replace("/", ".")
+                 for p in (ROOT / "vinyl_bar").rglob("__init__.py")}
+        self.assertEqual(listed, found)
+
+    def test_package_data_and_contrib(self):
+        tool = self.data["tool"]["setuptools"]
+        self.assertIn("style.css", tool["package-data"]["vinyl_bar.panel"])
+        listed = {f for files in tool["data-files"].values() for f in files}
+        self.assertEqual(listed, _contrib_files())
+
+    def test_cli_main_is_callable_entry(self):
+        from vinyl_bar import cli
+        self.assertTrue(callable(cli.main))
+
+
+def _have_wheel_tools() -> bool:
+    return all(importlib.util.find_spec(m) is not None for m in ("pip", "setuptools"))
+
+
+@unittest.skipUnless(_have_wheel_tools(), "needs pip and setuptools")
+class WheelTest(unittest.TestCase):
+    def test_wheel_contents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            shutil.copytree(ROOT, src, ignore=shutil.ignore_patterns(
+                ".git", "__pycache__", "build", "dist", "*.egg-info", ".venv"))
+            res = subprocess.run(
+                [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation",
+                 "-q", "-w", str(Path(tmp) / "out"), str(src)],
+                capture_output=True, text=True, timeout=300)
+            if res.returncode != 0 and "No module named" in res.stderr + res.stdout:
+                self.skipTest("wheel backend not installed")
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            whl = next((Path(tmp) / "out").glob("vinyl_bar-*.whl"))
+            self.assertIn(f"vinyl_bar-{_version()}-", whl.name)
+            names = set(zipfile.ZipFile(whl).namelist())
+        for f in _package_files():
+            self.assertIn(f, names)
+        data = f"vinyl_bar-{_version()}.data/data/share/vinyl-bar/"
+        for f in _contrib_files():
+            self.assertIn(data + f, names)
+        ep = next(n for n in names if n.endswith("entry_points.txt"))
+        self.assertTrue(ep)
+        self.assertFalse(any("tests/" in n for n in names))
+
+
+@unittest.skipUnless(shutil.which("make"), "needs make")
+class MakeInstallTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.prefix = Path(self.tmp.name) / "prefix with space"
+        self.env = {**os.environ, "HOME": self.tmp.name}
+        self.env.pop("PYTHONPATH", None)
+        self.env.pop("VINYL_BAR_PYTHON", None)
+        self.env["VINYL_BAR_PYTHON"] = sys.executable
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make(self, *args, prefix=None):
+        return subprocess.run(["make", "-s", "-C", str(ROOT), *args,
+                               f"PREFIX={prefix or self.prefix}"],
+                              capture_output=True, text=True, env=self.env, timeout=120)
+
+    def test_install_run_uninstall(self):
+        res = self.make("install")
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        share = self.prefix / "share/vinyl-bar"
+        for f in _package_files() | _contrib_files() | {"LICENSE", "bin/vinyl-bar"}:
+            self.assertTrue((share / f).is_file(), f)
+        link = self.prefix / "bin/vinyl-bar"
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(os.readlink(link), "../share/vinyl-bar/bin/vinyl-bar")
+        # Run from a folder outside the clone so the clone is not on sys.path.
+        out = subprocess.run([str(link), "--version"], capture_output=True, text=True,
+                             env=self.env, cwd=self.tmp.name, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.strip(), f"vinyl-bar {_version()}")
+        # A second install over the first one works (upgrade).
+        self.assertEqual(self.make("install").returncode, 0)
+        res = self.make("uninstall")
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertFalse(share.exists())
+        self.assertFalse(os.path.lexists(link))
+        self.assertTrue((self.prefix / "bin").is_dir())
+
+    def test_refuses_old_git_clone_install(self):
+        share = self.prefix / "share/vinyl-bar"
+        (share / ".git").mkdir(parents=True)
+        (share / "keep.txt").write_text("mine")
+        for target in ("install", "uninstall"):
+            res = self.make(target)
+            self.assertNotEqual(res.returncode, 0, target)
+            self.assertTrue((share / "keep.txt").exists(), target)
+
+    def test_refuses_foreign_folder(self):
+        share = self.prefix / "share/vinyl-bar"
+        share.mkdir(parents=True)
+        (share / "keep.txt").write_text("mine")
+        self.assertNotEqual(self.make("install").returncode, 0)
+        self.assertNotEqual(self.make("uninstall").returncode, 0)
+        self.assertTrue((share / "keep.txt").exists())
+
+    def test_uninstall_leaves_foreign_launcher(self):
+        bindir = self.prefix / "bin"
+        bindir.mkdir(parents=True)
+        (bindir / "vinyl-bar").symlink_to("/somewhere/else/vinyl-bar")
+        self.assertEqual(self.make("uninstall").returncode, 0)
+        self.assertTrue(os.path.lexists(bindir / "vinyl-bar"))
+
+    def test_uninstall_when_not_installed(self):
+        self.assertEqual(self.make("uninstall").returncode, 0)
+
+
+class LauncherTest(unittest.TestCase):
+    def test_clone_launcher_runs(self):
+        env = {**os.environ, "VINYL_BAR_PYTHON": sys.executable}
+        with tempfile.TemporaryDirectory() as tmp:
+            link = Path(tmp) / "vinyl-bar"
+            link.symlink_to(ROOT / "bin/vinyl-bar")
+            out = subprocess.run([str(link), "--version"], capture_output=True, text=True,
+                                 env=env, cwd=tmp, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.strip(), f"vinyl-bar {_version()}")
+
+
+def _bash_array(name: str) -> list[str]:
+    res = subprocess.run(["bash", "-c", f'source "$1" && printf "%s\\n" "${{{name}[@]}}"',
+                          "_", str(PKGBUILD)], capture_output=True, text=True, timeout=30)
+    if res.returncode != 0:
+        raise AssertionError(res.stderr)
+    return [line for line in res.stdout.splitlines() if line]
+
+
+@unittest.skipUnless(shutil.which("bash"), "needs bash")
+class PkgbuildTest(unittest.TestCase):
+    def test_fields(self):
+        self.assertEqual(_bash_array("pkgname"), ["vinyl-bar-git"])
+        self.assertEqual(_bash_array("arch"), ["any"])
+        self.assertEqual(_bash_array("license"), ["Unlicense"])
+        depends = set(_bash_array("depends"))
+        self.assertTrue({"python", "python-requests", "python-gobject", "gtk4",
+                         "libadwaita", "gtk4-layer-shell"} <= depends)
+        opt = {o.split(":")[0] for o in _bash_array("optdepends")}
+        self.assertEqual(opt, {"spotifyd", "waybar", "playerctl"})
+
+    def test_srcinfo_matches(self):
+        """.SRCINFO must list the same depends as the PKGBUILD (AUR needs it)."""
+        text = SRCINFO.read_text()
+        for key in ("depends", "makedepends", "optdepends"):
+            want = _bash_array(key)
+            got = re.findall(rf"^\t{key} = (.+)$", text, re.M)
+            self.assertEqual(got, want, key)
+        self.assertIn("pkgname = vinyl-bar-git", text)
+
+
+CI_SCRIPT = ROOT / "packaging/ci/run.sh"
+DEPS_DOC = ROOT / "packaging/DEPENDENCIES.md"
+
+
+def _ci_lists() -> dict[str, list[str]]:
+    text = CI_SCRIPT.read_text()
+    return {m.group(1): m.group(2).split()
+            for m in re.finditer(r'^([A-Z]+_(?:RUNTIME|TEST))="([^"]*)"$', text, re.M)}
+
+
+class WorkflowTest(unittest.TestCase):
+    def test_matrix(self):
+        text = WORKFLOW.read_text()
+        for image in ("archlinux:latest", "debian:trixie", "fedora:latest"):
+            self.assertIn(image, text)
+        self.assertIn("packaging/ci/run.sh all", text)
+        script = CI_SCRIPT.read_text()
+        self.assertIn("makepkg --printsrcinfo", script)
+        self.assertIn("makepkg -si", script)
+        self.assertIn("make install", script)
+        self.assertIn("--system-site-packages", script)
+        self.assertTrue(os.access(CI_SCRIPT, os.X_OK))
+
+    def test_docs_match_ci_packages(self):
+        """packaging/DEPENDENCIES.md shows the same runtime packages CI installs."""
+        lists = _ci_lists()
+        doc = DEPS_DOC.read_text()
+        for distro in ("ARCH", "DEBIAN", "FEDORA"):
+            runtime = lists[f"{distro}_RUNTIME"]
+            self.assertTrue(runtime, distro)
+            line = " ".join(runtime)
+            self.assertIn(line, doc, distro)
+        self.assertEqual(set(lists["ARCH_RUNTIME"]), set(_bash_array("depends")))
+
+
+if __name__ == "__main__":
+    unittest.main()

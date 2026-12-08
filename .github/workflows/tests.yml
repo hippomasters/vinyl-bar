@@ -1,0 +1,42 @@
+name: tests
+
+on:
+  push:
+    branches: [main, ship-pack, "ship-*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  distro:
+    name: ${{ matrix.distro }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: arch
+            image: archlinux:latest
+          - distro: debian
+            image: debian:trixie
+          - distro: fedora
+            image: fedora:latest
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      # git first, so actions/checkout makes a real clone (pkgver and
+      # makepkg need the history).
+      - name: Install git
+        run: |
+          if command -v pacman >/dev/null; then pacman -Syu --noconfirm --needed git
+          elif command -v apt-get >/dev/null; then apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+          else dnf install -y git
+          fi
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install, test, make install, pip install (and PKGBUILD on Arch)
+        run: ./packaging/ci/run.sh all ${{ matrix.distro }}

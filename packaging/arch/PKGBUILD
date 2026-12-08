@@ -1,0 +1,43 @@
+# Maintainer: Aditya Gadwal <237522030+hippomasters@users.noreply.github.com>
+pkgname=vinyl-bar-git
+_pkgname=vinyl-bar
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc="Spotify mini player for Waybar (GTK4 panel + status helper)"
+arch=('any')
+url="https://github.com/hippomasters/vinyl-bar"
+license=('Unlicense')
+depends=('python' 'python-requests' 'python-gobject' 'python-cairo'
+         'gtk4' 'libadwaita' 'gtk4-layer-shell')
+makedepends=('git' 'python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+optdepends=('spotifyd: Spotify Connect player that runs in the background'
+            'waybar: the bar that shows the Vinyl Bar icon'
+            'playerctl: control the player from the command line')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+source=("$_pkgname::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd "$_pkgname"
+    local ver
+    ver=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' vinyl_bar/__init__.py)
+    printf '%s.r%s.g%s' "$ver" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+build() {
+    cd "$_pkgname"
+    python -m build --wheel --no-isolation
+}
+
+check() {
+    cd "$_pkgname"
+    # GUI tests skip themselves when there is no display.
+    python -m unittest discover -s tests
+}
+
+package() {
+    cd "$_pkgname"
+    python -m installer --destdir="$pkgdir" dist/*.whl
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

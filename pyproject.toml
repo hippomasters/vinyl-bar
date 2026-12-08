@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vinyl-bar"
+dynamic = ["version"]
+description = "Spotify mini player for Waybar (GTK4 panel + status helper)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "Unlicense"}
+authors = [{name = "Aditya Gadwal"}]
+keywords = ["spotify", "waybar", "gtk4", "wayland", "mpris"]
+classifiers = [
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio :: Players",
+]
+# PyGObject, GTK 4, libadwaita and gtk4-layer-shell come from the system
+# package manager, not from pip. See packaging/DEPENDENCIES.md.
+dependencies = ["requests"]
+
+[project.urls]
+Homepage = "https://github.com/hippomasters/vinyl-bar"
+Issues = "https://github.com/hippomasters/vinyl-bar/issues"
+
+[project.scripts]
+vinyl-bar = "vinyl_bar.cli:main"
+
+[tool.setuptools]
+packages = ["vinyl_bar", "vinyl_bar.panel"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+"vinyl_bar.panel" = ["style.css"]
+
+# Example Waybar / Hyprland snippets, installed to <prefix>/share/vinyl-bar/contrib
+# (the same place `make install` puts them).
+[tool.setuptools.data-files]
+"share/vinyl-bar/contrib/waybar" = ["contrib/waybar/vinyl-bar.jsonc", "contrib/waybar/vinyl-bar.css"]
+"share/vinyl-bar/contrib/hyprland" = ["contrib/hyprland/vinyl-bar.lua"]
+
+[tool.setuptools.dynamic]
+version = {attr = "vinyl_bar.__version__"}
