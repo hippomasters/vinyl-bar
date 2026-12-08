@@ -233,6 +233,35 @@ class AuthorizeUrlTests(unittest.TestCase):
 # ---------------------------------------------------------------- credentials file
 
 
+class CredentialPathReviewTests(TempHome):
+    def test_read_rejects_symlink_credentials(self):
+        self.write_creds()
+        target = paths.config_dir() / "elsewhere.json"
+        paths.credentials_file().rename(target)
+        paths.credentials_file().symlink_to(target)
+        with self.assertRaises(errors.NotLoggedIn):
+            auth.read_credentials()
+
+    def test_save_rejects_symlink_config_directory(self):
+        target = Path(self.tmp.name) / "elsewhere"
+        target.mkdir(mode=0o755)
+        paths.config_dir().parent.mkdir(parents=True)
+        paths.config_dir().symlink_to(target, target_is_directory=True)
+        with self.assertRaises(errors.VinylBarError):
+            self.write_creds()
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o755)
+        self.assertFalse((target / "credentials.json").exists())
+
+    def test_refresh_rejects_symlink_lock(self):
+        self.write_creds(expires_at=0)
+        target = Path(self.tmp.name) / "victim"
+        target.write_text("untouched")
+        (paths.config_dir() / auth._LOCK_NAME).symlink_to(target)
+        with self.assertRaises(errors.VinylBarError):
+            auth.load_session(http=FakeHTTP()).access_token()
+        self.assertEqual(target.read_text(), "untouched")
+
+
 class CredentialsFileTests(TempHome):
     def test_save_sets_private_modes(self):
         self.write_creds()

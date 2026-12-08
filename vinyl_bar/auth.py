@@ -32,6 +32,7 @@ from typing import Callable
 import requests
 
 from vinyl_bar import errors, paths
+from vinyl_bar.private_fs import ensure_private_dir, open_private_file
 
 AUTHORIZE_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
@@ -192,8 +193,10 @@ def _token_request(http: requests.Session, data: dict, basic: tuple[str, str] | 
 
 
 def _ensure_private_dir(d: Path) -> None:
-    d.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(d, 0o700)
+    try:
+        ensure_private_dir(d)
+    except OSError:
+        raise errors.VinylBarError("Cannot use the private credentials directory") from None
 
 
 def save_credentials(data: dict) -> None:
@@ -218,7 +221,9 @@ def save_credentials(data: dict) -> None:
 def read_credentials() -> dict:
     """Load the credentials file. Raises NotLoggedIn if missing or broken."""
     try:
-        data = json.loads(paths.credentials_file().read_text(encoding="utf-8"))
+        fd = open_private_file(paths.credentials_file(), os.O_RDONLY)
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            data = json.load(stream)
     except (FileNotFoundError, NotADirectoryError):
         raise errors.NotLoggedIn() from None
     except (OSError, ValueError):
@@ -233,7 +238,10 @@ def _file_lock():
     """Cross-process lock so two processes do not refresh at the same time."""
     d = paths.config_dir()
     _ensure_private_dir(d)
-    fd = os.open(d / _LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fd = open_private_file(d / _LOCK_NAME, os.O_RDWR | os.O_CREAT)
+    except OSError:
+        raise errors.VinylBarError("Cannot use the private credentials lock") from None
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
