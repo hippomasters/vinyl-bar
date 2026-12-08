@@ -34,5 +34,18 @@ class LogoutTest(unittest.TestCase):
             logout_account()
 
 
+class FakeBackendTest(unittest.TestCase):
+    def test_fake_player_kind_comes_from_the_environment(self):
+        from vinyl_bar.panel import backend
+
+        with patch.dict("os.environ", {"VINYL_BAR_FAKE_PLAYER": "other"}):
+            _client, player = backend.make_fakes("off")
+        self.assertFalse(player.spotifyd_running())
+        self.assertFalse(player.can_start_player())
+        with patch.dict("os.environ", {"VINYL_BAR_FAKE_PLAYER": "spotifyd"}):
+            _client, player = backend.make_fakes("off")
+        self.assertTrue(player.can_start_player())
+
+
 if __name__ == "__main__":
     unittest.main()

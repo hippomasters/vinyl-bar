@@ -67,7 +67,7 @@ def _fake_player(state: str):
         from vinyl_bar.fake_player import FakePlayer
     except ImportError:
         return StubPlayer(running=state != "off")
-    return FakePlayer.from_env({"VINYL_BAR_FAKE_STATE": state})
+    return FakePlayer.from_env({**os.environ, "VINYL_BAR_FAKE_STATE": state})
 
 
 def make_fakes(state: str | None = None):
