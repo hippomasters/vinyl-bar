@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass, fields
+import tempfile
+from dataclasses import asdict, dataclass
 
 from vinyl_bar import paths
+from vinyl_bar.private_fs import ensure_private_dir
 
 
 @dataclass
@@ -22,15 +24,37 @@ def load() -> Settings:
     path = paths.settings_file()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
+    except (OSError, ValueError):
         return Settings()
-    known = {f.name for f in fields(Settings)}
-    return Settings(**{k: v for k, v in data.items() if k in known})
+    if not isinstance(data, dict):
+        return Settings()
+    valid = {}
+    for name, default in asdict(Settings()).items():
+        value = data.get(name, default)
+        if name == "vinyl_env_path":
+            ok = value is None or isinstance(value, str)
+        else:
+            ok = type(value) is type(default)
+        if name == "device_name":
+            ok = ok and bool(value.strip())
+        elif name == "cover_cache_mb":
+            ok = ok and value > 0
+        if ok:
+            valid[name] = value
+    return Settings(**valid)
 
 
 def save(settings: Settings) -> None:
     path = paths.settings_file()
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(asdict(settings), indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    ensure_private_dir(path.parent)
+    fd, tmp = tempfile.mkstemp(prefix=".settings-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(asdict(settings), stream, indent=2)
+            stream.write("\n")
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
