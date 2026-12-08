@@ -121,6 +121,18 @@ class Base(unittest.TestCase):
 
 
 class TransportTests(Base):
+    def test_wrong_json_root_is_api_error_not_attribute_error(self):
+        for body in (["unexpected"], "42", '"unexpected"'):
+            with self.subTest(body=body):
+                c = self.client(make_response(200, body))
+                with self.assertRaises(errors.ApiError):
+                    c.devices()
+
+    def test_library_contains_rejects_non_boolean_values(self):
+        c = self.client(make_response(200, ["false"]))
+        with self.assertRaises(errors.ApiError):
+            c.library_contains(["spotify:track:t1"])
+
     def test_sends_bearer_and_timeout(self):
         c = self.client(make_response(200, {"devices": []}))
         c.devices()

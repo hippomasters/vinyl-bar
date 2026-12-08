@@ -238,9 +238,13 @@ class SpotifyClient:
         if not expect_json:
             return None
         try:
-            return resp.json()
+            body = resp.json()
         except ValueError:
             raise errors.ApiError(resp.status_code, "bad response from Spotify") from None
+        expected = list if path == "/me/library/contains" else dict
+        if not isinstance(body, expected):
+            raise errors.ApiError(resp.status_code, "bad response from Spotify")
+        return body
 
     @staticmethod
     def _raise_for_status(resp: requests.Response, path: str, forbidden_message: str | None):
@@ -394,9 +398,10 @@ class SpotifyClient:
         for i in range(0, len(uris), LIBRARY_BATCH):
             chunk = uris[i:i + LIBRARY_BATCH]
             data = self._request("GET", "/me/library/contains", {"uris": ",".join(chunk)})
-            if not isinstance(data, list) or len(data) != len(chunk):
+            if (not isinstance(data, list) or len(data) != len(chunk)
+                    or any(not isinstance(value, bool) for value in data)):
                 raise errors.ApiError(200, "bad response from Spotify")
-            out.extend(bool(x) for x in data)
+            out.extend(data)
         return out
 
     # -- writes --------------------------------------------------------
