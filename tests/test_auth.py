@@ -307,6 +307,30 @@ class SessionTests(TempHome):
         body.update(over)
         return make_response(200, body)
 
+    def test_corrupt_required_token_fields_raise_not_logged_in(self):
+        for fields in ({"client_id": []}, {"refresh_token": 4}, {"access_token": ["x"]}):
+            with self.subTest(fields=fields):
+                self.write_creds(**fields)
+                with self.assertRaises(errors.NotLoggedIn):
+                    auth.load_session(http=FakeHTTP()).access_token()
+
+    def test_corrupt_expiry_raises_not_logged_in_without_network(self):
+        for expiry in ("not a time", {}, float("inf"), float("nan")):
+            with self.subTest(expiry=expiry):
+                self.write_creds(expires_at=expiry)
+                with self.assertRaises(errors.NotLoggedIn):
+                    auth.load_session(http=FakeHTTP()).access_token()
+
+    def test_malformed_token_response_is_api_error(self):
+        for fields in ({"expires_in": []}, {"expires_in": -1},
+                       {"access_token": 123}, {"refresh_token": ["bad"]}):
+            with self.subTest(fields=fields):
+                self.write_creds(expires_at=0)
+                http = FakeHTTP([self.token_ok(**fields)])
+                with self.assertRaises(errors.ApiError):
+                    auth.load_session(http=http).access_token()
+                self.assertEqual(auth.read_credentials()["access_token"], "at-1")
+
     def test_fresh_token_is_used_without_refresh(self):
         self.write_creds()
         http = FakeHTTP()

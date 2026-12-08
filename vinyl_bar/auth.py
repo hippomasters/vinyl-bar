@@ -17,6 +17,7 @@ import hashlib
 import html
 import http.server
 import json
+import math
 import os
 import secrets
 import shutil
@@ -184,8 +185,14 @@ def _token_request(http: requests.Session, data: dict, basic: tuple[str, str] | 
         if code == "invalid_client":
             raise errors.NotLoggedIn("Spotify rejected the client ID or secret")
         raise errors.NotLoggedIn()
-    if resp.status_code != 200 or not body.get("access_token"):
+    if resp.status_code != 200 or not isinstance(body.get("access_token"), str) or not body["access_token"]:
         raise errors.ApiError(resp.status_code, "token request failed")
+    try:
+        lifetime = int(body.get("expires_in", 3600))
+    except (ValueError, TypeError, OverflowError):
+        raise errors.ApiError(200, "bad token response from Spotify") from None
+    if lifetime <= 0 or ("refresh_token" in body and not isinstance(body["refresh_token"], str)):
+        raise errors.ApiError(200, "bad token response from Spotify")
     return body
 
 
@@ -229,6 +236,15 @@ def read_credentials() -> dict:
     except (OSError, ValueError):
         raise errors.NotLoggedIn() from None
     if not isinstance(data, dict):
+        raise errors.NotLoggedIn()
+    if any(not isinstance(data.get(key), str) or not data[key]
+           for key in ("client_id", "refresh_token", "access_token")):
+        raise errors.NotLoggedIn()
+    try:
+        expiry = float(data.get("expires_at", 0))
+    except (TypeError, ValueError, OverflowError):
+        raise errors.NotLoggedIn() from None
+    if not math.isfinite(expiry):
         raise errors.NotLoggedIn()
     return data
 
