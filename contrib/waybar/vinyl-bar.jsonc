@@ -1,0 +1,44 @@
+// Vinyl Bar module for Waybar 0.16 (~/.config/waybar/config, JSONC).
+//
+// 1. Put "custom/vinyl" FIRST in "modules-right":
+//      "modules-right": ["custom/vinyl", "pulseaudio", "tray", ...],
+// 2. Copy the "custom/vinyl" block below next to the other module blocks.
+// 3. Reload Waybar (pkill -SIGUSR2 waybar, or restart it).
+//
+// "vinyl-bar" must be on Waybar's PATH. If it lives in ~/.local/bin and
+// Waybar cannot find it, use the full path in every line below.
+{
+    "custom/vinyl": {
+        // Long-running helper. It prints one JSON line per change and
+        // listens for the `vinyl-bar ctl` commands below.
+        "exec": "vinyl-bar status",
+        "return-type": "json",
+        // If the helper ever exits, Waybar starts it again after 5 s.
+        "restart-interval": 5,
+        // The helper prints the glyph only; the song is in the tooltip.
+        "format": "{}",
+        // The tooltip is Pango markup that the helper already escaped.
+        "escape": false,
+        "tooltip": true,
+        // Clicks and scrolls must not wake the exec command.
+        "exec-on-event": false,
+
+        // Tap: open / close the panel.
+        "on-click": "vinyl-bar toggle",
+        // Two-finger tap: play / pause.
+        "on-click-right": "vinyl-bar ctl play-pause",
+        // Middle click: nothing (no "on-click-middle" key on purpose).
+
+        // Two-finger swipe sideways: previous / next song.
+        // The helper keeps at most one song change per second.
+        "on-scroll-left": "vinyl-bar ctl prev",
+        "on-scroll-right": "vinyl-bar ctl next",
+        // Two-finger swipe up / down: volume +5 % / -5 %.
+        "on-scroll-up": "vinyl-bar ctl vol-up",
+        "on-scroll-down": "vinyl-bar ctl vol-down",
+
+        // Scroll distance per event, shared by both axes. Higher = a longer
+        // swipe per step. Start at 5; see README "Touchpad controls".
+        "smooth-scrolling-threshold": 5
+    }
+}

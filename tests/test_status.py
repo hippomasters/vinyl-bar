@@ -634,5 +634,65 @@ class ProcessTest(SocketCase):
         self.assertEqual(proc.wait(10), 0)
 
 
+class ContribTest(unittest.TestCase):
+    """The shipped Waybar, CSS and Hyprland snippets."""
+
+    def test_waybar_module(self):
+        import re
+        text = (ROOT / "contrib/waybar/vinyl-bar.jsonc").read_text()
+        conf = json.loads(re.sub(r"^\s*//.*$", "", text, flags=re.M))
+        mod = conf["custom/vinyl"]
+        self.assertEqual(mod, {
+            "exec": "vinyl-bar status",
+            "return-type": "json",
+            "restart-interval": 5,
+            "format": "{}",
+            "escape": False,
+            "tooltip": True,
+            "exec-on-event": False,
+            "on-click": "vinyl-bar toggle",
+            "on-click-right": "vinyl-bar ctl play-pause",
+            "on-scroll-left": "vinyl-bar ctl prev",
+            "on-scroll-right": "vinyl-bar ctl next",
+            "on-scroll-up": "vinyl-bar ctl vol-up",
+            "on-scroll-down": "vinyl-bar ctl vol-down",
+            "smooth-scrolling-threshold": 5,
+        })
+        from vinyl_bar import ctl
+        for key, cmd in mod.items():
+            if key.startswith("on-") and " ctl " in cmd:
+                self.assertIn(cmd.split()[-1], ctl.COMMANDS)
+
+    def test_css_colours(self):
+        import re
+        css = (ROOT / "contrib/waybar/vinyl-bar.css").read_text()
+        body = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+        rules = dict((sel.strip(), decl.strip()) for sel, decl in re.findall(r"([^{}]+)\{([^}]*)\}", body))
+        for cls, colour in (("playing", "#FFFFFF"), ("paused", "#888888"), ("off", "#555555")):
+            sel = f"#custom-vinyl.{cls},\n#custom-vinyl.{cls}:hover"
+            self.assertEqual(rules[sel], f"color: {colour};")
+
+    def test_hyprland_gesture(self):
+        import shutil
+        lua = shutil.which("lua5.4") or shutil.which("lua")
+        if not lua:
+            self.skipTest("lua not installed")
+        stub = (
+            'local out = {}\n'
+            'hl = { exec_cmd = function(c) table.insert(out, "exec " .. c) end,\n'
+            '       gesture = function(g)\n'
+            '         table.insert(out, string.format("gesture %d %s %s %s", g.fingers, g.direction,\n'
+            '           tostring(g.mods), type(g.action)))\n'
+            '         g.action()\n'
+            '       end }\n'
+            f'dofile("{ROOT / "contrib/hyprland/vinyl-bar.lua"}")\n'
+            'print(table.concat(out, "\\n"))\n')
+        r = subprocess.run([lua, "-"], input=stub, capture_output=True, text=True, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), [
+            "gesture 4 left nil function", "exec vinyl-bar ctl prev",
+            "gesture 4 right nil function", "exec vinyl-bar ctl next"])
+
+
 if __name__ == "__main__":
     unittest.main()
