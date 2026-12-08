@@ -279,9 +279,9 @@ class PanelWindow(Gtk.ApplicationWindow):
 
     def logout(self):
         def run():
-            from vinyl_bar import auth  # core part; only used here
+            from vinyl_bar.panel.backend import logout_account
 
-            auth.logout()
+            logout_account()
 
         if self.settings_fake():
             self.ctl.client.fail("*", errors.NotLoggedIn())

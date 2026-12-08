@@ -3,10 +3,23 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import threading
 
 from vinyl_bar import errors
 from vinyl_bar.models import LocalState
+
+
+def logout_account() -> None:
+    """Use the public CLI, so the panel does not depend on auth internals."""
+    try:
+        res = subprocess.run([sys.executable, "-m", "vinyl_bar", "logout"],
+                             capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        raise errors.VinylBarError("Could not log out") from None
+    if res.returncode != 0:
+        raise errors.VinylBarError("Could not log out")
 
 
 def fake_mode() -> bool:
