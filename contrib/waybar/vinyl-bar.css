@@ -1,0 +1,38 @@
+/* Vinyl Bar icon colours for ~/.config/waybar/style.css
+ *
+ * 1. Add #custom-vinyl to the two shared selector lists you already have:
+ *
+ *      ..., #clock, #custom-vinyl {
+ *          padding: 0 8px;
+ *          margin: 4px 0px;
+ *          color: #D0D0D0;
+ *      }
+ *
+ *      ..., #clock:hover, #custom-vinyl:hover {
+ *          color: #FFFFFF;
+ *          text-shadow: 0 0 10px rgba(255, 255, 255, 0.9);
+ *      }
+ *
+ * 2. Paste the rules below AFTER those two lists.
+ *
+ * The helper sets one class: playing, paused or off.
+ * Hover keeps the state colour and only adds the shared glow. Otherwise the
+ * shared hover rule would turn a paused or off icon white, and it would look
+ * like it is playing. The :hover rules below win over the shared hover list
+ * because they are more specific, so their order in the file does not matter.
+ */
+
+#custom-vinyl.playing,
+#custom-vinyl.playing:hover {
+    color: #FFFFFF;
+}
+
+#custom-vinyl.paused,
+#custom-vinyl.paused:hover {
+    color: #888888;
+}
+
+#custom-vinyl.off,
+#custom-vinyl.off:hover {
+    color: #555555;
+}
