@@ -26,6 +26,9 @@ jobs:
             image: fedora:latest
     container:
       image: ${{ matrix.image }}
+      # Arch and Fedora ship /usr/bin/sway with the cap_sys_nice file
+      # capability; without it in the bounding set exec fails with EPERM.
+      options: --cap-add=SYS_NICE
     steps:
       # git first, so actions/checkout makes a real clone (pkgver and
       # makepkg need the history).
