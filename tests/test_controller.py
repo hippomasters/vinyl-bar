@@ -200,6 +200,23 @@ class LocalFirstTest(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertIn("next", [c[0] for c in sp.calls])
 
+    def test_local_commands_name_the_song_shown_for_the_device(self):
+        # The player checks that its MPRIS player plays this song (item: a
+        # non-spotifyd MPRIS player must match the active device).
+        ctl, sp, player, problems = self.make()
+        uri = ctl.state.track.uri
+        with patch.object(player, "local_command", wraps=player.local_command) as cmd, \
+                patch.object(player, "local_seek", wraps=player.local_seek) as seek, \
+                patch.object(player, "local_set_volume", wraps=player.local_set_volume) as vol:
+            ctl.play_pause()
+            ctl.seek(10_000)
+            ctl._vol_pending = 40
+            ctl._send_volume()
+        self.assertEqual(cmd.call_args.kwargs.get("expect_track"), uri)
+        self.assertEqual(seek.call_args.kwargs.get("expect_track"), uri)
+        self.assertEqual(vol.call_args.kwargs.get("expect_track"), uri)
+        self.assertEqual(problems, [])
+
     def test_shuffle_repeat_and_play_still_use_web_api(self):
         ctl, sp, player, problems = self.make()
         sp.clear_failures()

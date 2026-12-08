@@ -151,7 +151,7 @@ class FakePlayer:
             return False
         return self.local_mpris and self.mpris_name() is not None
 
-    def local_command(self, method: str) -> bool:
+    def local_command(self, method: str, expect_track: str | None = None) -> bool:
         if method not in ("Play", "Pause", "PlayPause", "Next", "Previous"):
             raise ValueError(f"not an MPRIS player command: {method}")
         if not self._local_ready("local_command"):
@@ -164,14 +164,14 @@ class FakePlayer:
             self._update(status="Playing")
         return True
 
-    def local_seek(self, ms: int) -> bool:
+    def local_seek(self, ms: int, expect_track: str | None = None) -> bool:
         if not self._local_ready("local_seek"):
             return False
         self._record("local", "seek", int(ms))
         self._update(position_us=max(0, int(ms)) * 1000)
         return True
 
-    def local_set_volume(self, pct: int) -> bool:
+    def local_set_volume(self, pct: int, expect_track: str | None = None) -> bool:
         if not self._local_ready("local_set_volume"):
             return False
         self._record("local", "volume", int(pct))

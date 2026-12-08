@@ -334,15 +334,55 @@ class Player:
 
     LOCAL_METHODS = ("Play", "Pause", "PlayPause", "Next", "Previous")
 
-    def local_command(self, method: str) -> bool:
+    def _local_name(self, expect_track: str | None) -> str | None:
+        """The MPRIS player behind the active configured device, or None.
+
+        spotifyd's MPRIS player is taken as that device's player. Any other
+        player (the official app, or one found by Identity) only counts when
+        it plays `expect_track`, the song the Web API shows on the device:
+        with "auto", spotifyd's MPRIS name can be gone while the official app
+        runs, and a command must not go to the wrong player."""
+        name = self.mpris_name()
+        if not name:
+            return None
+        if _is_mpris_name(name):
+            return name
+        return name if expect_track and self._plays(name, expect_track) else None
+
+    def _plays(self, name: str, uri: str) -> bool:
+        want = uri.rsplit(":", 1)[-1]
+        if not want:
+            return False
+        try:
+            meta = self._bus.get_all(name, MPRIS_PATH, PLAYER_IFACE).get("Metadata") or {}
+        except BusError:
+            return False
+        if not isinstance(meta, dict):
+            return False
+        for key in ("mpris:trackid", "xesam:url"):
+            value = meta.get(key)
+            if isinstance(value, str):
+                tail = value.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+                if tail == want:
+                    return True
+        return False
+
+    def local_command(self, method: str, expect_track: str | None = None) -> bool:
         """Send Play/Pause/PlayPause/Next/Previous over MPRIS only."""
         if method not in self.LOCAL_METHODS:
             raise ValueError(f"not an MPRIS player command: {method}")
-        return self._mpris_call(method)
+        name = self._local_name(expect_track)
+        if not name:
+            return False
+        try:
+            self._bus.call(name, MPRIS_PATH, PLAYER_IFACE, method)
+            return True
+        except BusError:
+            return False
 
-    def local_seek(self, ms: int) -> bool:
+    def local_seek(self, ms: int, expect_track: str | None = None) -> bool:
         """Jump to `ms` over MPRIS (SetPosition; Seek when there is no track ID)."""
-        name = self.mpris_name()
+        name = self._local_name(expect_track)
         if not name:
             return False
         target_us = max(0, int(ms)) * 1000
@@ -361,9 +401,9 @@ class Player:
         except (BusError, TypeError, ValueError):
             return False
 
-    def local_set_volume(self, pct: int) -> bool:
+    def local_set_volume(self, pct: int, expect_track: str | None = None) -> bool:
         """Set the volume (0-100 %) over MPRIS."""
-        name = self.mpris_name()
+        name = self._local_name(expect_track)
         if not name:
             return False
         value = max(0.0, min(1.0, round(int(pct) / 100.0, 2)))

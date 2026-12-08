@@ -642,6 +642,52 @@ class LocalControlTests(unittest.TestCase):
         self.assertFalse(p.local_set_volume(10))
 
 
+class LocalPlayerMatchTests(unittest.TestCase):
+    """In "auto" mode, a local (MPRIS) command must reach the player behind
+    the active configured device. spotifyd's MPRIS player is that device's
+    player; another player (official app) is used only when it plays the
+    same song the Web API shows, else the panel uses the Web API."""
+
+    OFFICIAL_PROPS = dict(PROPS, Metadata={"mpris:trackid": "/com/spotify/track/abc123",
+                                           "xesam:url": "https://open.spotify.com/track/abc123"})
+
+    def test_official_app_with_another_song_is_not_used_when_spotifyd_is_gone(self):
+        p, bus, _ = make(names=(OFFICIAL,), props=self.OFFICIAL_PROPS)
+        uri = "spotify:track:zzz999"
+        self.assertFalse(p.local_command("Pause", expect_track=uri))
+        self.assertFalse(p.local_seek(1000, expect_track=uri))
+        self.assertFalse(p.local_set_volume(30, expect_track=uri))
+        self.assertFalse([c for c in bus.calls if c[2] == player.PLAYER_IFACE])
+        self.assertEqual(bus.sets, [])
+
+    def test_official_app_playing_the_same_song_is_used(self):
+        p, bus, _ = make(names=(OFFICIAL,), props=self.OFFICIAL_PROPS)
+        self.assertTrue(p.local_command("Pause", expect_track="spotify:track:abc123"))
+        self.assertEqual(bus.calls[-1][:4], (OFFICIAL, player.MPRIS_PATH, player.PLAYER_IFACE, "Pause"))
+
+    def test_official_app_matches_by_url_too(self):
+        props = dict(PROPS, Metadata={"xesam:url": "https://open.spotify.com/track/abc123"})
+        p, _, _ = make(names=(OFFICIAL,), props=props)
+        self.assertTrue(p.local_set_volume(30, expect_track="spotify:track:abc123"))
+
+    def test_unknown_song_never_uses_a_non_spotifyd_player(self):
+        p, _, _ = make(names=(OFFICIAL,), props=self.OFFICIAL_PROPS)
+        self.assertFalse(p.local_command("Pause"))
+
+    def test_spotifyd_is_the_configured_device_player(self):
+        # spotifyd's track ID may use another form: the device is spotifyd.
+        p, bus, _ = make(names=(MPRIS, CONTROLS, OFFICIAL))
+        self.assertTrue(p.local_command("Pause", expect_track="spotify:track:other"))
+        self.assertEqual(bus.calls[-1][0], MPRIS)
+
+    def test_explicit_official_prefix_still_needs_the_same_song(self):
+        s = Settings()
+        s.mpris_bus_prefix = OFFICIAL
+        p, _, _ = make(names=(OFFICIAL,), props=self.OFFICIAL_PROPS, settings=s)
+        self.assertFalse(p.local_command("Pause", expect_track="spotify:track:zzz999"))
+        self.assertTrue(p.local_command("Pause", expect_track="spotify:track:abc123"))
+
+
 class StartTests(unittest.TestCase):
     def test_start_spotifyd(self):
         run = RunRecorder(0)

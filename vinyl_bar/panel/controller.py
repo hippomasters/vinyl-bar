@@ -250,11 +250,14 @@ class Controller:
         local = getattr(self.player, local_name, None) if self._local_target() else None
         name = (self.state.device.name if self.state and self.state.device
                 else self.settings.device_name)
+        # The song the Web API shows on that device: the player uses an MPRIS
+        # player other than spotifyd's only if it plays this song.
+        track = self.state.track.uri if self.state and self.state.track else None
 
         def run():
             if local is not None:
                 try:
-                    if local(*local_args):
+                    if local(*local_args, expect_track=track):
                         return None
                 except Exception:  # noqa: BLE001 - any local failure: use the Web API
                     pass
