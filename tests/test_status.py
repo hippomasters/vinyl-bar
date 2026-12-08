@@ -497,6 +497,38 @@ class SocketCase(unittest.TestCase):
 
 
 class ControlServerTest(SocketCase):
+    def test_regular_file_is_not_stale_socket(self):
+        self.path.write_text("keep this")
+        s = status.ControlServer(self.path)
+        self.addCleanup(s.close)
+        self.assertFalse(s.acquire())
+        self.assertEqual(self.path.read_text(), "keep this")
+
+    def test_live_socket_without_our_lock_is_not_unlinked(self):
+        other = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        other.bind(str(self.path))
+        self.addCleanup(other.close)
+        inode = self.path.stat().st_ino
+        s = status.ControlServer(self.path)
+        self.addCleanup(s.close)
+        self.assertFalse(s.acquire())
+        self.assertEqual(self.path.stat().st_ino, inode)
+
+    def test_symlink_lock_is_rejected(self):
+        target = self.dir / "target"
+        target.write_text("keep")
+        self.path.with_name(self.path.name + ".lock").symlink_to(target)
+        s = status.ControlServer(self.path)
+        self.addCleanup(s.close)
+        self.assertFalse(s.acquire())
+
+    def test_shared_runtime_dir_is_rejected_without_chmod(self):
+        self.dir.chmod(0o777)
+        s = status.ControlServer(self.path)
+        self.addCleanup(s.close)
+        self.assertFalse(s.acquire())
+        self.assertEqual(stat.S_IMODE(self.dir.stat().st_mode), 0o777)
+
     def test_bind_mode_and_receive(self):
         s = status.ControlServer(self.path)
         self.assertTrue(s.acquire())

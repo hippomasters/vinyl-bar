@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import queue
 import socket
 import sys
@@ -32,6 +33,7 @@ from pathlib import Path
 
 from vinyl_bar import ctl, errors, paths
 from vinyl_bar.models import LocalState
+from vinyl_bar.private_fs import check_runtime_dir, open_private_file
 
 GLYPH_PLAYING = "\U000F099A"  # md-record_player
 GLYPH_IDLE = "\U000F0960"     # md-disc_player (paused, stopped, off)
@@ -376,8 +378,8 @@ class ControlServer:
             return True
         import fcntl
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+            check_runtime_dir(self.path.parent)
+            fd = open_private_file(self.lock_path, os.O_RDWR | os.O_CREAT)
         except OSError as exc:
             print(f"vinyl-bar status: control socket: {exc}", file=sys.stderr, flush=True)
             return False
@@ -389,7 +391,20 @@ class ControlServer:
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_CLOEXEC | socket.SOCK_NONBLOCK)
         try:
             try:
-                self.path.unlink()  # we hold the lock, so any old socket is stale
+                info = self.path.lstat()
+                if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid():
+                    raise PermissionError("Refusing to remove a non-owned socket")
+                # A socket can be live even if its server did not use our lock
+                # (older helper or a different program). Only ECONNREFUSED is
+                # evidence that this owned socket is stale.
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as probe:
+                    try:
+                        probe.connect(str(self.path))
+                    except ConnectionRefusedError:
+                        pass
+                    else:
+                        raise FileExistsError("Control socket already has a listener")
+                self.path.unlink()
             except FileNotFoundError:
                 pass
             old = os.umask(0o177)

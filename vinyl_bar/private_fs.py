@@ -20,6 +20,18 @@ def ensure_private_dir(path: Path) -> None:
         os.close(fd)
 
 
+def check_runtime_dir(path: Path) -> None:
+    """Create a private runtime dir, but never chmod a supplied shared dir."""
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+            raise PermissionError("Runtime directory must be owned by you with mode 0700")
+    finally:
+        os.close(fd)
+
+
 def open_private_file(path: Path, flags: int) -> int:
     # NONBLOCK also prevents a planted FIFO from hanging the caller before
     # fstat can reject it. Check ownership/link count before changing modes.
