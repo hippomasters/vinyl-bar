@@ -79,9 +79,9 @@ class GioBus:
     def call(self, name: str, path: str, iface: str, method: str,
              signature: str | None = None, args: tuple = (),
              timeout_ms: int = CALL_TIMEOUT_MS) -> tuple:
+        conn = self._connection()
         from gi.repository import Gio, GLib
 
-        conn = self._connection()
         params = GLib.Variant(f"({signature})", tuple(args)) if signature else None
         try:
             result = conn.call_sync(name, path, iface, method, params, None,
@@ -104,9 +104,9 @@ class GioBus:
 
     def set_property(self, name: str, path: str, iface: str, prop: str,
                      signature: str, value: Any) -> None:
+        conn = self._connection()
         from gi.repository import Gio, GLib
 
-        conn = self._connection()
         params = GLib.Variant("(ssv)", (iface, prop, GLib.Variant(signature, value)))
         try:
             conn.call_sync(name, path, PROPS_IFACE, "Set", params, None,
@@ -116,9 +116,8 @@ class GioBus:
 
     def subscribe(self, sender: str | None, iface: str, member: str, path: str | None,
                   callback: Callable[[str, str, str, str, tuple], None]) -> int:
-        from gi.repository import Gio
-
         conn = self._connection()
+        from gi.repository import Gio
 
         def on_signal(_conn, snd, obj_path, iface_name, signal, params, *_user):
             callback(snd, obj_path, iface_name, signal, params.unpack())
@@ -327,11 +326,18 @@ class Player:
             if from_spotifyd(sender):
                 emit()
 
-        ids = [
-            bus.subscribe(DBUS_NAME, DBUS_NAME, "NameOwnerChanged", DBUS_PATH, on_owner),
-            bus.subscribe(None, PROPS_IFACE, "PropertiesChanged", MPRIS_PATH, on_props),
-            bus.subscribe(None, PLAYER_IFACE, "Seeked", MPRIS_PATH, on_seeked),
-        ]
+        ids = []
+        try:
+            for sender, iface, member, path, handler in (
+                (DBUS_NAME, DBUS_NAME, "NameOwnerChanged", DBUS_PATH, on_owner),
+                (None, PROPS_IFACE, "PropertiesChanged", MPRIS_PATH, on_props),
+                (None, PLAYER_IFACE, "Seeked", MPRIS_PATH, on_seeked),
+            ):
+                ids.append(bus.subscribe(sender, iface, member, path, handler))
+        except Exception:
+            for sid in ids:
+                bus.unsubscribe(sid)
+            raise
 
         def unsubscribe():
             while ids:

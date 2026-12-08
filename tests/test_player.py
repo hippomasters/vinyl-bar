@@ -339,7 +339,44 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(bus.calls[-1][3], "Next")
 
 
+class GioFailureReviewTests(unittest.TestCase):
+    def test_missing_gi_is_a_bus_error_on_all_entry_points(self):
+        from unittest import mock
+        import builtins
+        real_import = builtins.__import__
+
+        def without_gi(name, *args, **kwargs):
+            if name == "gi" or name.startswith("gi."):
+                raise ModuleNotFoundError("No module named gi", name="gi")
+            return real_import(name, *args, **kwargs)
+
+        calls = (lambda b: b.list_names(),
+                 lambda b: b.set_property(MPRIS, player.MPRIS_PATH, player.PLAYER_IFACE,
+                                          "Volume", "d", 0.5),
+                 lambda b: b.subscribe(None, player.PROPS_IFACE, "PropertiesChanged",
+                                       player.MPRIS_PATH, lambda *a: None))
+        with mock.patch("builtins.__import__", side_effect=without_gi):
+            for call in calls:
+                with self.subTest(call=call), self.assertRaises(player.BusError):
+                    call(player.GioBus())
+
+
 class SubscribeTests(unittest.TestCase):
+    def test_partial_subscription_failure_cleans_up_before_retry(self):
+        from unittest import mock
+        p, bus, _ = make()
+        original = bus.subscribe
+
+        def fail_second(*args):
+            if bus.subs:
+                raise player.BusError("bus lost during subscribe")
+            return original(*args)
+
+        with mock.patch.object(bus, "subscribe", side_effect=fail_second):
+            with self.assertRaises(player.BusError):
+                p.subscribe(lambda st: None)
+        self.assertEqual(bus.subs, {})
+
     def test_name_owner_changed_for_spotifyd_names(self):
         p, bus, _ = make()
         got = []
