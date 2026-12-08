@@ -626,6 +626,11 @@ class FakeSpotify:
     @_api
     def library_save(self, uris) -> None:
         for u in uris:
+            if u.startswith("spotify:album:"):
+                album = next((a for a in self._d["albums"] if a.uri == u), None)
+                if album is not None and album not in self._saved_albums:
+                    self._saved_albums.insert(0, album)
+                continue
             if not any(t.uri == u for t in self._liked):
                 try:
                     self._liked.insert(0, self._track_by_uri(u))
@@ -636,7 +641,9 @@ class FakeSpotify:
     def library_remove(self, uris) -> None:
         drop = set(uris)
         self._liked = [t for t in self._liked if t.uri not in drop]
+        self._saved_albums = [a for a in self._saved_albums if a.uri not in drop]
 
+    @_api
     def ensure_vinyl_device(self, settings) -> Device:
         with self._lock:
             dv = next((d for d in self._devices if d.name == settings.device_name), None)
@@ -673,7 +680,7 @@ def _rgb(c, hexstr, a=1.0):
     c.set_source_rgba(int(h[0:2], 16) / 255, int(h[2:4], 16) / 255, int(h[4:6], 16) / 255, a)
 
 
-def _draw(c, style, seed):  # noqa: C901 - one branch per style is clearest
+def _draw(c, style, seed):
     import math
 
     import cairo

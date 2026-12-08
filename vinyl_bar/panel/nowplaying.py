@@ -7,8 +7,8 @@ from gi.repository import Gdk, GLib, Gtk, Pango
 from vinyl_bar.panel import logic
 from vinyl_bar.panel.widgets import (
     DEVICE_GLYPH,
-    G,
     Disc,
+    G,
     Line,
     button,
     glyph,
@@ -225,7 +225,7 @@ class NowPlaying(Gtk.Box):
     def _volume_changed(self, _s, _scroll, value):
         value = max(0, min(100, value))
         self._mark_vol_busy()
-        self.ctx.ctl.set_volume(int(round(value)))
+        self.ctx.ctl.set_volume(round(value))
         self.volume.set_value(value)
         return True
 
@@ -283,12 +283,13 @@ class NowPlaying(Gtk.Box):
 
     def _on_track(self, track):
         self.disc.set_cover(None)
+        self._cover_uri = track.uri if track else None
         if track and track.album:
-            self.ctx.covers.request(logic.pick_image(track.album.images, 240), self._got_cover)
+            self.ctx.covers.request(logic.pick_image(track.album.images, 240),
+                                    lambda tex, uri=track.uri: self._got_cover(uri, tex))
 
-    def _got_cover(self, tex):
-        st = self.ctx.ctl.state
-        if st and st.track:
+    def _got_cover(self, uri, tex):
+        if uri == self._cover_uri:
             self.disc.set_cover(tex)
 
     def _on_like(self, liked):
@@ -409,8 +410,14 @@ class CompactNowPlaying(Gtk.Box):
 
     def _on_track(self, track):
         self.disc.set_cover(None)
+        self._cover_uri = track.uri if track else None
         if track and track.album:
-            self.ctx.covers.request(logic.pick_image(track.album.images, 100), self.disc.set_cover)
+            self.ctx.covers.request(logic.pick_image(track.album.images, 100),
+                                    lambda tex, uri=track.uri: self._got_cover(uri, tex))
+
+    def _got_cover(self, uri, tex):
+        if uri == self._cover_uri:
+            self.disc.set_cover(tex)
 
     def _on_state(self, st):
         t = st.track if st else None

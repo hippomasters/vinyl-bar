@@ -21,6 +21,9 @@ from vinyl_bar.panel import layer  # noqa: E402
 
 layer.preload()
 
+import gi
+
+gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
 from vinyl_bar.panel import app as app_mod  # noqa: E402
@@ -124,9 +127,9 @@ def scene(win):
                             done(700)))
     elif SCENE == "compact-scroll":
         def scroll():
-            lib = win.navs["library"].pages[0]
-            lib.chips["albums"].set_active(True)
-            later(500, lambda: (lib.scroller.get_vadjustment().set_value(60), done(900)))
+            win.open_liked()
+            later(500, lambda: (win.navs["library"].top().scroller.get_vadjustment().set_value(260),
+                                 done(900)))
 
         later(600, scroll)
     else:

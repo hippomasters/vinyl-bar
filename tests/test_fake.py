@@ -69,7 +69,7 @@ class FakeDataTest(unittest.TestCase):
         p1 = self.sp.search("e", types=("track",), limit=10, offset=0)
         p2 = self.sp.search("e", types=("track",), limit=10, offset=10)
         self.assertTrue(p1.tracks.has_next)
-        self.assertFalse(set(t.id for t in p1.tracks.items) & set(t.id for t in p2.tracks.items))
+        self.assertFalse({t.id for t in p1.tracks.items} & {t.id for t in p2.tracks.items})
 
     def test_artist_and_album(self):
         res = self.sp.search("Echo Harbor", types=("artist",))
@@ -172,6 +172,14 @@ class FakePlaybackTest(unittest.TestCase):
         self.assertEqual(self.sp.find_device("Vinyl").name, "Vinyl")
         with self.assertRaises(errors.DeviceNotFound):
             self.sp.find_device("Nope")
+
+    def test_saved_albums_can_be_added_and_removed(self):
+        album = self.sp.search("Lantern Season", types=("album",)).albums.items[0]
+        self.sp.library_save([album.uri])
+        self.assertEqual(self.sp.library_contains([album.uri]), [True])
+        self.assertIn(album, self.sp.saved_albums(0, 50).items)
+        self.sp.library_remove([album.uri])
+        self.assertEqual(self.sp.library_contains([album.uri]), [False])
 
     def test_recently_played(self):
         self.assertEqual(len(self.sp.recently_played(limit=20)), 20)

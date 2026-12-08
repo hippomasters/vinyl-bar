@@ -5,8 +5,6 @@ from __future__ import annotations
 from vinyl_bar import errors
 from vinyl_bar.models import Image, PlaybackState, Track
 
-# How many "next" calls we accept to jump to a queue item before playing it directly.
-MAX_SKIPS = 10
 SEEK_STEP_MS = 10_000
 VOLUME_STEP = 5
 
@@ -79,18 +77,14 @@ def open_url(uri: str | None) -> str | None:
 
 
 def plan_queue_jump(queue: list[Track], index: int, context_uri: str | None):
-    """How to start queue[index].
+    """Spotify has no queue-jump call: skip the preceding entries.
 
-    Spotify has no "jump to queue item" call. Near items: press Next
-    index+1 times (keeps the queue intact). Far items: play from the list
-    (context with offset, or the remaining songs as a list).
+    Do not replace a far item with a context play: user-added queue entries
+    can be from other albums and replacing playback would lose their order.
     """
-    if index < MAX_SKIPS:
-        return ("skip", index + 1)
-    target = queue[index]
-    if context_uri:
-        return ("context", context_uri, target.uri)
-    return ("uris", [t.uri for t in queue[index:]])
+    if not 0 <= index < len(queue):
+        raise IndexError(index)
+    return ("skip", index + 1)
 
 
 def error_kind(exc: Exception) -> str:

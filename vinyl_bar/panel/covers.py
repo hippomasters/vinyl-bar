@@ -43,6 +43,7 @@ class CoverCache:
         self.max_bytes = int(max_bytes)
         self._fetch = fetch
         self._lock = threading.Lock()
+        self._closed = False
 
     def path_for(self, url: str) -> Path:
         return self.dir / (hashlib.sha1(url.encode()).hexdigest() + ".img")
@@ -52,6 +53,9 @@ class CoverCache:
         return path if path.exists() else None
 
     def get(self, url: str) -> Path:
+        with self._lock:
+            if self._closed:
+                raise errors.VinylBarError("Cover cache is closed")
         path = self.path_for(url)
         if path.exists():
             now = time.time()
@@ -61,10 +65,13 @@ class CoverCache:
                 pass
             return path
         data = self._fetch(url)
-        self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        tmp = path.with_suffix(f".tmp{threading.get_ident()}")
-        tmp.write_bytes(data)
-        os.replace(tmp, path)
+        with self._lock:
+            if self._closed:
+                raise errors.VinylBarError("Cover cache is closed")
+            self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            tmp = path.with_suffix(f".tmp{threading.get_ident()}")
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
         self.prune()
         return path
 
@@ -95,6 +102,11 @@ class CoverCache:
                 except FileNotFoundError:
                     pass
                 total -= s
+
+    def close(self) -> None:
+        """Block future writes, including downloads already in flight (logout)."""
+        with self._lock:
+            self._closed = True
 
     def clear(self) -> None:
         with self._lock:

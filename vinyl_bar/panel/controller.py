@@ -36,6 +36,7 @@ class Controller:
         self._hold_until = 0.0  # ignore polled state briefly after an action
         self._paused_until = 0.0  # rate limit back-off
         self._unsub = None
+        self._stopped = False
 
     # ---- events ------------------------------------------------------------
     def on(self, event: str, cb) -> None:
@@ -56,6 +57,7 @@ class Controller:
             self._unsub = None
 
     def stop(self) -> None:
+        self._stopped = True
         for sid in (self._poll_id, self._tick_id, self._vol_id):
             if sid:
                 GLib.source_remove(sid)
@@ -63,7 +65,7 @@ class Controller:
         if callable(self._unsub):
             try:
                 self._unsub()
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110 - the bus may already be gone at shutdown
                 pass
 
     def _poll_timer(self):
@@ -80,7 +82,7 @@ class Controller:
         return GLib.SOURCE_CONTINUE
 
     def poll(self) -> None:
-        if time.monotonic() < self._paused_until or self.mode == "login":
+        if self._stopped or time.monotonic() < self._paused_until or self.mode == "login":
             return
 
         def fetch():
@@ -258,9 +260,13 @@ class Controller:
                 self.liked = old
                 self.emit("like", old)
 
+        def saved(_res):
+            self.emit("library-changed", "liked")
+            if done:
+                done(liked)
+
         fn = self.client.library_save if liked else self.client.library_remove
-        self._act(fn, [uri], refresh=False, revert=revert, done=lambda _r: done and done(liked))
-        self.emit("library-changed", "liked")
+        self._act(fn, [uri], refresh=False, revert=revert, done=saved)
 
     def set_volume(self, pct: int) -> None:
         st = self.state
@@ -326,19 +332,14 @@ class Controller:
     def jump_in_queue(self, queue: list, index: int) -> None:
         st = self.state
         plan = logic.plan_queue_jump(queue, index, st.context_uri if st else None)
-        if plan[0] == "skip":
-            n = plan[1]
+        n = plan[1]
 
-            def skip():
-                for _ in range(n):
-                    self.client.next()
+        def skip():
+            for _ in range(n):
+                self.client.next()
 
-            self._act(skip)
-            self.refresh_soon(1000)
-        elif plan[0] == "context":
-            self.play_context(plan[1], plan[2])
-        else:
-            self.play_uris(plan[1])
+        self._act(skip)
+        self.refresh_soon(1000)
 
     def start_player(self) -> None:
         def run():

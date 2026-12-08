@@ -224,7 +224,7 @@ window.vinyl-catcher {
 .vinyl .content { padding: 4px 8px 0 8px; }
 .vinyl scrolledwindow, .vinyl viewport, .vinyl list { background: none; background-color: transparent; }
 .vinyl scrollbar { background: none; border: none; }
-.vinyl scrollbar slider { min-width: 3px; background-color: rgba(240, 232, 216, 0.22); border-radius: 2px; border: none; }
+.vinyl scrollbar slider { min-width: 3px; min-height: 3px; margin: 0; border: none; padding: 0; outline: none; background-color: rgba(240, 232, 216, 0.22); border-radius: 2px; }
 
 .vinyl .chips { margin: 3px 7px 7px 7px; }
 .vinyl .chip {
@@ -373,7 +373,7 @@ popover.vinyl-menu > contents {
   border-radius: 14px;
   padding: 6px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-  min-width: 196px;
+  min-width: 194px;
   font-family: "Stack Sans Text", sans-serif;
   color: #f0e8d8;
 }

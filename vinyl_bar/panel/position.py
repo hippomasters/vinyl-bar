@@ -91,7 +91,8 @@ def _hyprctl(*args: str) -> str | None:
     if not exe:
         return None
     try:
-        res = subprocess.run([exe, *args], capture_output=True, text=True, timeout=1.0)
+        res = subprocess.run([exe, *args], capture_output=True, text=True, timeout=1.0,
+                             check=False)
     except (OSError, subprocess.SubprocessError):
         return None
     return res.stdout if res.returncode == 0 else None

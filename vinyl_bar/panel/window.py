@@ -11,6 +11,7 @@ from vinyl_bar.panel import layer, logic, menu, position
 from vinyl_bar.panel.covers import CoverCache
 from vinyl_bar.panel.nowplaying import CompactNowPlaying, NowPlaying
 from vinyl_bar.panel.views import (
+    ArtistPage,
     LibraryRoot,
     LoginView,
     Nav,
@@ -19,18 +20,22 @@ from vinyl_bar.panel.views import (
     SettingsPage,
     TrackListPage,
     TrackRowSet,
-    ArtistPage,
 )
-from vinyl_bar.panel.widgets import CoverLoader, Spin, button, glyph, hbox, label, spacer, vbox
+from vinyl_bar.panel.widgets import (
+    CoverLoader,
+    Spin,
+    button,
+    glyph,
+    hbox,
+    label,
+    spacer,
+    vbox,
+)
 
 PANEL_W, PANEL_H = 420, 600
 COMPACT_AT = 8  # px scrolled before Now Playing shrinks
 INFO_SECONDS = 2.5
 ERROR_SECONDS = 10
-
-
-class Ctx:
-    """What views need: controller, workers, covers, navigation helpers."""
 
 
 class PanelWindow(Gtk.ApplicationWindow):
@@ -69,9 +74,8 @@ class PanelWindow(Gtk.ApplicationWindow):
         self.np = NowPlaying(self)
         self.mini = CompactNowPlaying(self, self.expand)
         self.head = Gtk.Stack()
-        self.head.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        self.head.set_transition_duration(160)
-        self.head.set_interpolate_size(True)
+        self.head.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.head.set_interpolate_size(False)
         self.head.set_vhomogeneous(False)
         self.head.add_named(self.np, "full")
         self.head.add_named(self.mini, "compact")
@@ -284,7 +288,12 @@ class PanelWindow(Gtk.ApplicationWindow):
             self.ctl.client.fail("*", errors.NotLoggedIn())
             self.ctl.handle_error(errors.NotLoggedIn())
             return
-        self.tasks.run(run, done=lambda _r: self.ctl.handle_error(errors.NotLoggedIn()),
+        # No in-flight cover download may recreate the cache after logout.
+        self.cover_cache.close()
+        self.covers.tasks.shutdown()
+        self.covers.mem.clear()
+        self.ctl.stop()
+        self.tasks.run(run, done=lambda _r: self.get_application().close_panel(),
                        fail=self.ctl.handle_error)
 
     @staticmethod
@@ -411,13 +420,14 @@ class PanelWindow(Gtk.ApplicationWindow):
             self._show_line(text, info=True, seconds=INFO_SECONDS)
 
     def _on_track_notify(self, track):
-        if track is None or not self.settings.notify_on_track_change:
+        if track is None:
             return
-        if getattr(self, "_first_track_seen", False):
+        first = not getattr(self, "_first_track_seen", False)
+        self._first_track_seen = True
+        if not first and self.settings.notify_on_track_change:
             from vinyl_bar.panel import notify
 
             notify.track_changed(track, self.cover_cache)
-        self._first_track_seen = True
 
     # ---------------------------------------------------------------- keyboard
     def _key(self, _c, keyval, _code, state):
@@ -445,6 +455,7 @@ class PanelWindow(Gtk.ApplicationWindow):
         elif action == "seek-back":
             ctl.seek_by(-logic.SEEK_STEP_MS)
         elif action == "search":
+            self._nav("search").pop_all()
             self.show_tab("search")
         elif action.startswith("tab-"):
             self.show_tab(action[4:])
@@ -468,8 +479,19 @@ class Catcher(Gtk.Window):
         mon = find_monitor(monitor_name)
         if mon is not None:
             L.set_monitor(self, mon)
-        self.set_child(Gtk.Box(hexpand=True, vexpand=True))
+        # An empty transparent Gtk.Box produces no render node. GTK then never
+        # attaches a buffer and the layer surface never maps (so no click events).
+        # A transparent texture forces a real frame while staying fully clear.
+        tex = Gdk.MemoryTexture.new(1, 1, Gdk.MemoryFormat.R8G8B8A8,
+                                    GLib.Bytes.new(b"\0\0\0\0"), 4)
+        fill = Gtk.Picture.new_for_paintable(tex)
+        fill.set_can_shrink(True)
+        fill.set_content_fit(Gtk.ContentFit.FILL)
+        fill.set_hexpand(True)
+        fill.set_vexpand(True)
+        self.set_child(fill)
         g = Gtk.GestureClick(button=0)
+        g.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         g.connect("pressed", lambda *_: on_click())
         self.add_controller(g)
 

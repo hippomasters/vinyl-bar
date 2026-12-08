@@ -48,7 +48,7 @@ class Menu(Gtk.Popover):
             # Open at the pointer (left edge at the pointer); flip up near the panel bottom.
             self.set_position(Gtk.PositionType.TOP if _near_bottom(parent, y)
                               else Gtk.PositionType.BOTTOM)
-            self.set_offset(MENU_WIDTH // 2, 0)
+            self.set_offset(MENU_WIDTH // 2 - 12, 0)
         self.connect("closed", self._closed)
         self.items: list[str] = []
 
@@ -166,4 +166,4 @@ def device_menu(ctx, parent) -> Menu:
     return m
 
 
-__all__ = ["Menu", "song_menu", "item_menu", "device_menu", "logic"]
+__all__ = ["Menu", "device_menu", "item_menu", "logic", "song_menu"]

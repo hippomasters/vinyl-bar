@@ -366,14 +366,37 @@ class TrackListPage(Page):
         t = self.tracks[i]
         if self.kind in ("playlist", "album"):
             self.ctx.ctl.play_context(self.obj.uri, t.uri)
+        elif self.kind == "liked":
+            self._play_liked(t.uri)
         else:
-            self.ctx.ctl.play_uris([x.uri for x in self.tracks[i:i + 100]])
+            self.ctx.ctl.play_uris([x.uri for x in self.tracks[i:]])
 
     def play_all(self):
         if self.kind in ("playlist", "album"):
             self.ctx.ctl.play_context(self.obj.uri)
+        elif self.kind == "liked":
+            self._play_liked(None)
         elif self.tracks:
-            self.ctx.ctl.play_uris([x.uri for x in self.tracks[:100]])
+            self.ctx.ctl.play_uris([x.uri for x in self.tracks])
+
+    def _play_liked(self, from_uri):
+        # The API contract has no Liked Songs context URI. Read the remaining
+        # pages in a worker, then play the complete sequence (not just page 1).
+        def fetch():
+            tracks, offset = [], 0
+            while True:
+                page = self.ctx.ctl.client.saved_tracks(offset, PAGE)
+                tracks.extend(page.items)
+                if not page.has_next or not page.items:
+                    break
+                offset += len(page.items)
+            if from_uri is not None:
+                start = next((i for i, t in enumerate(tracks) if t.uri == from_uri), 0)
+                tracks = tracks[start:]
+            return [t.uri for t in tracks]
+
+        self.ctx.tasks.run(fetch, done=lambda uris: self.ctx.ctl.play_uris(uris) if uris else None,
+                           fail=self.ctx.ctl.handle_error, key="play-liked")
 
 
 class ArtistPage(Page):
@@ -465,6 +488,8 @@ class LibraryRoot(Page):
         self.body.append(self.list)
         self.liked_total = None
         self.cache: dict[str, list] = {}
+        self.has_more: dict[str, bool] = {}
+        self.loading = False
         self.current = None
         self.chips["playlists"].set_active(True)
         self.ctx.tasks.run(ctx.ctl.client.saved_tracks, 0, 1, done=self._liked_count,
@@ -489,6 +514,8 @@ class LibraryRoot(Page):
             self.list.remove(row)
 
     def show(self, key: str):
+        self.ctx.tasks.cancel("library-list")
+        self.loading = False
         self.current = key
         self._clear()
         sub = logic.songs(self.liked_total) if self.liked_total is not None else "Liked Songs"
@@ -500,17 +527,36 @@ class LibraryRoot(Page):
         if key in self.cache:
             self._fill(key, self.cache[key])
             return
-        c = self.ctx.ctl.client
-        fn = {"playlists": lambda: list(c.my_playlists(0, 50).items),
-              "albums": lambda: list(c.saved_albums(0, 50).items),
-              "recent": lambda: c.recently_played(limit=50)}[key]
-        self.ctx.tasks.run(fn, done=lambda items: self._got(key, items),
-                           fail=lambda e: self.ctx.ctl.handle_error(e), key="library-list")
+        self.loading = False
+        self.load_more()
 
-    def _got(self, key, items):
-        self.cache[key] = items
+    def load_more(self):
+        key = self.current
+        if self.loading or self.has_more.get(key) is False:
+            return
+        self.loading = True
+        offset = len(self.cache.get(key, []))
+        c = self.ctx.ctl.client
+        fn = {"playlists": lambda: c.my_playlists(offset, 50),
+              "albums": lambda: c.saved_albums(offset, 50),
+              "recent": lambda: c.recently_played(limit=50)}[key]
+        self.ctx.tasks.run(fn, done=lambda page: self._got(key, page),
+                           fail=self._failed, key="library-list")
+
+    def _failed(self, e):
+        self.loading = False
+        self.ctx.ctl.handle_error(e)
+
+    def _got(self, key, page):
+        self.loading = False
+        if isinstance(page, list):  # recently played is not paginated
+            items, has_next = page, False
+        else:
+            items, has_next = list(page.items), page.has_next
+        self.cache.setdefault(key, []).extend(items)
+        self.has_more[key] = bool(items) and has_next
         if key == "playlists":
-            self.ctx.playlists = items
+            self.ctx.playlists = self.cache[key]
         if self.current == key:
             self._fill(key, items)
 
@@ -531,6 +577,8 @@ class LibraryRoot(Page):
 
     def reload(self):
         self.cache.clear()
+        self.has_more.clear()
+        self.loading = False
         if self.current:
             self.show(self.current)
 
@@ -584,6 +632,7 @@ class SearchRoot(Page):
             self.results.remove(c)
 
     def _changed(self, *_):
+        self.ctx.tasks.cancel("search")  # any result for the old text is stale now
         q = self.text.get_text()
         self.clear_btn.set_visible(bool(q))
         if self._timer:
@@ -598,8 +647,6 @@ class SearchRoot(Page):
     def _fire(self):
         self._timer = None
         q = self.text.get_text().strip()
-        if q == self.query:
-            return GLib.SOURCE_REMOVE
         self.query = q
         if not q:
             self.ctx.tasks.cancel("search")

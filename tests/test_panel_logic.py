@@ -4,6 +4,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from vinyl_bar import errors
 from vinyl_bar.models import Image, PlaybackState, Track
@@ -70,17 +71,10 @@ class QueueJumpTest(unittest.TestCase):
         self.assertEqual(logic.plan_queue_jump(_tracks(5), 0, None), ("skip", 1))
         self.assertEqual(logic.plan_queue_jump(_tracks(5), 3, None), ("skip", 4))
 
-    def test_far_item_in_context(self):
+    def test_far_item_keeps_the_real_queue(self):
         q = _tracks(20)
-        self.assertEqual(logic.plan_queue_jump(q, 12, "spotify:playlist:x"),
-                         ("context", "spotify:playlist:x", "spotify:track:12"))
-
-    def test_far_item_without_context(self):
-        q = _tracks(20)
-        kind, uris = logic.plan_queue_jump(q, 12, None)
-        self.assertEqual(kind, "uris")
-        self.assertEqual(uris[0], "spotify:track:12")
-        self.assertEqual(len(uris), 8)
+        self.assertEqual(logic.plan_queue_jump(q, 12, "spotify:playlist:x"), ("skip", 13))
+        self.assertEqual(logic.plan_queue_jump(q, 12, None), ("skip", 13))
 
 
 class ErrorViewTest(unittest.TestCase):
@@ -170,6 +164,33 @@ class CoverCacheTest(unittest.TestCase):
         with self.assertRaises(errors.NoConnection):
             cache.get("http://img/9")
 
+    def test_close_prevents_a_late_download_from_recreating_cache(self):
+        ready, release = threading.Event(), threading.Event()
+
+        def slow(url):
+            ready.set()
+            release.wait(2)
+            return b"x" * 100
+
+        c = CoverCache(self.dir, 1000, fetch=slow)
+        errors_seen = []
+
+        def get():
+            try:
+                c.get("https://img/late")
+            except errors.VinylBarError as e:
+                errors_seen.append(e)
+
+        t = threading.Thread(target=get)
+        t.start()
+        self.assertTrue(ready.wait(1))
+        c.close()
+        c.clear()
+        release.set()
+        t.join(2)
+        self.assertTrue(errors_seen)
+        self.assertEqual(c.size(), 0)
+
     def test_clear_and_size(self):
         self.cache.get("http://img/1")
         self.assertEqual(self.cache.size(), 400)
@@ -223,8 +244,10 @@ class TasksTest(unittest.TestCase):
 
     def test_unexpected_error_wrapped(self):
         got = []
-        self.tasks.run(lambda: 1 / 0, fail=got.append)
-        self.drain()
+        with patch("vinyl_bar.panel.tasks.traceback.print_exception") as logged:
+            self.tasks.run(lambda: 1 / 0, fail=got.append)
+            self.drain()
+            logged.assert_called_once()
         self.assertIsInstance(got[0], errors.VinylBarError)
 
     def test_stale_result_dropped(self):
@@ -240,6 +263,15 @@ class TasksTest(unittest.TestCase):
         gate.set()
         self.drain()
         self.assertEqual(got, ["new"])
+
+    def test_shutdown_drops_queued_results_and_ignores_new_work(self):
+        got = []
+        self.tasks.run(lambda: 1, done=got.append)
+        time.sleep(0.03)
+        self.tasks.shutdown()
+        self.tasks.run(lambda: 2, done=got.append)
+        self.drain()
+        self.assertEqual(got, [])
 
     def test_cancel(self):
         got = []

@@ -11,12 +11,12 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from vinyl_bar import settings as settings_mod  # noqa: E402
-from vinyl_bar.panel import backend, layer, position  # noqa: E402
-from vinyl_bar.panel.controller import Controller  # noqa: E402
-from vinyl_bar.panel.tasks import Tasks  # noqa: E402
+from vinyl_bar import settings as settings_mod
+from vinyl_bar.panel import backend, layer, position
+from vinyl_bar.panel.controller import Controller
+from vinyl_bar.panel.tasks import Tasks
 
 APP_ID = "io.github.hippomasters.VinylBar"
 
@@ -105,12 +105,26 @@ class App(Adw.Application):
         handler = clock.connect("after-paint", painted)
 
     def close_panel(self):
+        self._close_resources()
+        self.quit()
+
+    def _close_resources(self):
         if self.ctl is not None:
             self.ctl.stop()
         for t in (self.tasks, self.cover_tasks):
             if t is not None:
                 t.shutdown()
-        self.quit()
+        # A slow in-flight request may take a little longer to finish. Do not
+        # leave its last frame on screen while the worker is winding down.
+        for name in ("window", "catcher"):
+            win = getattr(self, name)
+            if win is not None:
+                win.destroy()
+                setattr(self, name, None)
+
+    def do_shutdown(self):
+        self._close_resources()
+        Adw.Application.do_shutdown(self)
 
 
 def main(argv: list[str]) -> int:

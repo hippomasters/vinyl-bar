@@ -23,6 +23,7 @@ class Tasks:
         self._gen: dict[str, int] = {}
         self._lock = threading.Lock()
         self._pending = 0
+        self._closed = False
 
     def idle(self) -> bool:
         with self._lock:
@@ -34,6 +35,8 @@ class Tasks:
 
     def run(self, fn, *args, done=None, fail=None, key: str | None = None, **kwargs) -> None:
         with self._lock:
+            if self._closed:
+                return
             gen = None
             if key is not None:
                 gen = self._gen.get(key, 0) + 1
@@ -41,10 +44,8 @@ class Tasks:
             self._pending += 1
 
         def current() -> bool:
-            if key is None:
-                return True
             with self._lock:
-                return self._gen.get(key) == gen
+                return not self._closed and (key is None or self._gen.get(key) == gen)
 
         def deliver(cb, value):
             if cb is not None and current():
@@ -60,7 +61,7 @@ class Tasks:
                 except errors.VinylBarError as e:
                     self._post(deliver, fail, e)
                     return
-                except Exception as e:  # a bug, not a Spotify error: log it
+                except Exception as e:  # noqa: BLE001 - worker boundary; log bugs, show a safe message
                     traceback.print_exception(e, file=sys.stderr)
                     self._post(deliver, fail, errors.VinylBarError())
                     return
@@ -72,4 +73,7 @@ class Tasks:
         self._pool.submit(work)
 
     def shutdown(self) -> None:
-        self._pool.shutdown(wait=False, cancel_futures=True)
+        with self._lock:
+            self._closed = True
+        # Let queued wrappers run: they see _closed, do no I/O, and decrement _pending.
+        self._pool.shutdown(wait=False, cancel_futures=False)
