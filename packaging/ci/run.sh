@@ -81,6 +81,9 @@ user_tests() {
     log "full suite under headless sway"
     start_sway
     python3 packaging/ci/gui_check.py
+    for i in 1 2 3; do   # TEMP diagnostics
+        dbus-run-session -- python3 -m unittest discover -s tests -p test_panel_gui.py -k test_cover_request 2>&1 | tail -n 3 || true
+    done
     dbus-run-session -- python3 -m unittest discover -s tests -v 2>&1 | tee /tmp/suite.log
     if ! grep -qE '^OK' /tmp/suite.log; then exit 1; fi
     echo "Skipped tests:"; grep -E '\.\.\. skipped' /tmp/suite.log || echo "  (none)"

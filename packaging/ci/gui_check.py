@@ -45,3 +45,21 @@ def _layer():
 
 
 step("layer shell supported", _layer)
+
+
+def _cover():
+    import tempfile
+    import time
+
+    from gi.repository import Gdk
+
+    from vinyl_bar import fake
+    with tempfile.NamedTemporaryFile(suffix=".png") as f:
+        f.write(fake.render_cover("fake://cover/disc/x", 300))
+        f.flush()
+        t = time.monotonic()
+        tex = Gdk.Texture.new_from_filename(f.name)
+        return f"{tex.get_width()}x{tex.get_height()} in {time.monotonic() - t:.3f}s"
+
+
+step("load a PNG cover", _cover)
