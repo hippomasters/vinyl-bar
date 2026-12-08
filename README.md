@@ -541,8 +541,8 @@ Run `vinyl-bar doctor` first.
 | Spotify's page shows a redirect URI error | Add `http://127.0.0.1:3000/callback` to your Spotify app exactly. |
 | `Not logged in` | Run `vinyl-bar login`. |
 | `Spotify Premium is required` | Playback control needs Premium. |
-| `Laptop player not found, try again in a few seconds` | Start your player. Make sure that its Connect name is the same as `device_name`. The doctor lists the devices that Spotify sees. |
-| `Player is not running` / `spotifyd is stopped.` | Start your player: `systemctl --user start spotifyd`, or open the Spotify app. v0.2 shows the spotifyd text and button for other players too. |
+| `Spotify player not found. Start it, or check device_name in the settings` | Start your player. Make sure that its Connect name is the same as `device_name`. The doctor lists the devices that Spotify sees. |
+| `Player is not running` / `spotifyd is stopped.` / `Start your Spotify player.` | Start your player: `systemctl --user start spotifyd`, or open the Spotify app. The Start button shows only for spotifyd with a user service. |
 | "This player can't start single songs; playing from the album instead." | Normal on stock spotifyd. See [Single songs on stock spotifyd](#single-songs-on-stock-spotifyd). |
 | `Spotify is not answering. Try again in a moment.` | Spotify's servers failed. When your local player is the active device, play, pause, next, previous, seek and volume still work over MPRIS. |
 | `Too many requests, try again in N s` | Wait. The panel counts down. |

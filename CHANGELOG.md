@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (not released)
+## 0.2.0 (9 December 2026)
 
 Vinyl Bar now runs on more desktops and players, not only Hyprland with a
 patched spotifyd.
@@ -58,11 +58,18 @@ Arch Linux, Hyprland, Waybar, Spotify Premium:
 Not verified on real hardware: the official Spotify client, Sway, KDE Plasma,
 GNOME window mode, X11.
 
-### Known limits
+### Fixed
 
-- When the player is off, the panel says "spotifyd is stopped." and shows the
-  start button, also for other players.
-- The fallback info line is cut off at the panel width.
+- "Open in Spotify" closed the panel on Hyprland and opened nothing (Wayland
+  protocol error 71). The link now opens and the panel closes so the page is
+  visible.
+- A short internet outage ("Bad gateway") left the panel unable to pause. Play,
+  pause, seek and volume now go to the local player first.
+- The player-off state now names your player and shows the Start button only
+  for spotifyd.
+- Long info lines wrap instead of being cut off.
+- Shuffle, repeat and volume on a player that has not started a song yet show
+  "Start a song first" instead of a server error.
 
 ## 0.1.0 (8 December 2026)
 

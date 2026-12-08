@@ -15,11 +15,11 @@ set -euo pipefail
 
 # --- package lists (runtime = what users need; test = what CI adds) -----------
 ARCH_RUNTIME="python python-requests python-gobject python-cairo gtk4 libadwaita gtk4-layer-shell"
-ARCH_TEST="sway dbus make git lua sudo base-devel python-pip python-setuptools python-build python-installer python-wheel"
+ARCH_TEST="sway wtype dbus make git lua sudo base-devel python-pip python-setuptools python-build python-installer python-wheel"
 DEBIAN_RUNTIME="python3 python3-requests python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 libgtk4-layer-shell0 gir1.2-gtk4layershell-1.0"
-DEBIAN_TEST="sway dbus make git lua5.4 python3-venv python3-pip python3-setuptools ca-certificates util-linux procps"
+DEBIAN_TEST="sway wtype dbus make git lua5.4 python3-venv python3-pip python3-setuptools ca-certificates util-linux procps"
 FEDORA_RUNTIME="python3 python3-requests python3-gobject python3-cairo gobject-introspection gtk4 libadwaita gtk4-layer-shell"
-FEDORA_TEST="sway dbus-daemon make git lua python3-pip python3-setuptools util-linux shadow-utils findutils procps-ng"
+FEDORA_TEST="sway wtype dbus-daemon make git lua python3-pip python3-setuptools util-linux shadow-utils findutils procps-ng"
 
 USER_NAME=builder
 SRC_HOME=/home/$USER_NAME/src

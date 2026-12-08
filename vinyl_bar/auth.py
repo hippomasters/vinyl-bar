@@ -440,7 +440,7 @@ def _start_server(host: str, port: int, path: str, state: str) -> _CallbackServe
         return _CallbackServer(host, port, path, state)
     except OSError:
         raise errors.VinylBarError(
-            f"Port {port} is busy. Close the app using it (for example Vinyl) and try again"
+            f"Port {port} is busy. Close the program that uses it and try again"
         ) from None
 
 

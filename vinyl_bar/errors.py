@@ -29,7 +29,7 @@ class PremiumRequired(VinylBarError):
 
 
 class DeviceNotFound(VinylBarError):
-    user_message = "Laptop player not found, try again in a few seconds"
+    user_message = "Spotify player not found. Start it, or check device_name in the settings"
 
 
 class PlayerNotRunning(VinylBarError):

@@ -249,7 +249,7 @@ def _api(fn):
 
 
 class FakeSpotify:
-    """Implements the SpotifyClient surface from docs/INTERFACE.md."""
+    """Implements the SpotifyClient surface from docs/dev/INTERFACE.md."""
 
     def __init__(self, session_provider=None, *, clock=time.monotonic, scenario: str = "playing",
                  delay: float = 0.0, uris_restricted: bool | None = None):
