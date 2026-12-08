@@ -1,0 +1,44 @@
+"""XDG file locations."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+APP = "vinyl-bar"
+
+
+def _xdg(var: str, default: str) -> Path:
+    value = os.environ.get(var)
+    return Path(value) if value and os.path.isabs(value) else Path.home() / default
+
+
+def config_dir() -> Path:
+    return _xdg("XDG_CONFIG_HOME", ".config") / APP
+
+
+def cache_dir() -> Path:
+    return _xdg("XDG_CACHE_HOME", ".cache") / APP
+
+
+def runtime_dir() -> Path:
+    value = os.environ.get("XDG_RUNTIME_DIR")
+    if value and os.path.isabs(value):
+        return Path(value)
+    return cache_dir()
+
+
+def credentials_file() -> Path:
+    return config_dir() / "credentials.json"
+
+
+def settings_file() -> Path:
+    return config_dir() / "settings.json"
+
+
+def covers_dir() -> Path:
+    return cache_dir() / "covers"
+
+
+def control_socket() -> Path:
+    return runtime_dir() / "vinyl-bar.sock"
