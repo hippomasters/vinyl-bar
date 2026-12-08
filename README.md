@@ -112,8 +112,8 @@ record-player glyph (JetBrainsMono Nerd Font):
 | State | Glyph | Class | Colour |
 |---|---|---|---|
 | Playing | `U+F099A` | `playing` | `#FFFFFF` |
-| Paused, or nothing playing | `U+F0960` | `paused` | `#888888` |
-| Player off, or not logged in | `U+F0960` | `off` | `#555555` |
+| Paused, or nothing playing | `U+F0960` | `paused` | `#FFFFFF` |
+| Player off, or not logged in | `U+F0960` | `off` | `#FFFFFF` |
 
 Hover shows a tooltip: the title in bold, artist, album, and `1:23 / 3:45`
 (paused: `Paused · 1:23 / 3:45`). Otherwise it shows `Nothing playing`,
@@ -129,8 +129,8 @@ the song is shown even when Vinyl Bar is not logged in.
    `contrib/waybar/vinyl-bar.css` after them.
 3. Reload Waybar: `pkill -SIGUSR2 waybar`.
 
-Hover keeps the state colour (grey stays grey) and only adds the glow.
-Otherwise a paused icon would turn white on hover and look like it is playing.
+The icon is white in every state; its shape shows the state. Hover adds the glow.
+
 
 **How it works**
 

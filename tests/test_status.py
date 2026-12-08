@@ -714,9 +714,8 @@ class ContribTest(unittest.TestCase):
         css = (ROOT / "contrib/waybar/vinyl-bar.css").read_text()
         body = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
         rules = dict((sel.strip(), decl.strip()) for sel, decl in re.findall(r"([^{}]+)\{([^}]*)\}", body))
-        for cls, colour in (("playing", "#FFFFFF"), ("paused", "#888888"), ("off", "#555555")):
-            sel = f"#custom-vinyl.{cls},\n#custom-vinyl.{cls}:hover"
-            self.assertEqual(rules[sel], f"color: {colour};")
+        sel = "#custom-vinyl.playing,\n#custom-vinyl.paused,\n#custom-vinyl.off"
+        self.assertEqual(rules[sel], "color: #FFFFFF;")  # white in every state (owner's choice)
 
     def test_hyprland_gesture(self):
         import shutil

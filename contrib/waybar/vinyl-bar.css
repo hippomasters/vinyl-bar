@@ -15,24 +15,13 @@
  *
  * 2. Paste the rules below AFTER those two lists.
  *
- * The helper sets one class: playing, paused or off.
- * Hover keeps the state colour and only adds the shared glow. Otherwise the
- * shared hover rule would turn a paused or off icon white, and it would look
- * like it is playing. The :hover rules below win over the shared hover list
- * because they are more specific, so their order in the file does not matter.
+ * The helper sets one class: playing, paused or off. The icon is white in
+ * every state; the glyph itself shows the state (turntable = playing,
+ * disc player = paused or off). Hover adds the shared glow.
  */
 
 #custom-vinyl.playing,
-#custom-vinyl.playing:hover {
-    color: #FFFFFF;
-}
-
 #custom-vinyl.paused,
-#custom-vinyl.paused:hover {
-    color: #888888;
-}
-
-#custom-vinyl.off,
-#custom-vinyl.off:hover {
-    color: #555555;
+#custom-vinyl.off {
+    color: #FFFFFF;
 }

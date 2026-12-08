@@ -428,6 +428,14 @@ class FakeSpotify:
         raise errors.DeviceNotFound()
 
     @_api
+    def user_id(self) -> str:
+        return LIKED_CONTEXT.split(":")[2]
+
+    @_api
+    def liked_context_uri(self) -> str:
+        return LIKED_CONTEXT
+
+    @_api
     def queue(self):
         cur = self._current()
         if cur is None:

@@ -383,26 +383,16 @@ class TrackListPage(Page):
             self.ctx.ctl.play_uris([x.uri for x in self.tracks])
 
     def _play_liked(self, from_uri):
-        # The API contract has no Liked Songs context URI. Read the remaining
-        # pages in a worker, then play the complete sequence (not just page 1).
+        # Play Spotify's own Liked Songs context, like the Spotify app does.
+        # Only one small lookup (the user ID, cached) runs before playback,
+        # so a click starts the song in about 1-2 s on the real account.
         def fetch():
-            tracks, offset = [], 0
-            while True:
-                page = self.ctx.ctl.client.saved_tracks(offset, PAGE)
-                tracks.extend(page.items)
-                next_offset = page.offset + page.limit
-                if not page.has_next or page.limit <= 0 or next_offset <= offset:
-                    break
-                # items excludes unavailable/local/null entries. Its length is
-                # not the server's page width, even when an entire page is empty.
-                offset = next_offset
-            if from_uri is not None:
-                start = next((i for i, t in enumerate(tracks) if t.uri == from_uri), 0)
-                tracks = tracks[start:]
-            return [t.uri for t in tracks]
+            return self.ctx.ctl.client.liked_context_uri()
 
-        self.ctx.tasks.run(fetch, done=lambda uris: self.ctx.ctl.play_uris(uris) if uris else None,
-                           fail=self.ctx.ctl.handle_error, key="play-liked")
+        def go(context_uri):
+            self.ctx.ctl.play_context(context_uri, from_uri)
+
+        self.ctx.tasks.run(fetch, done=go, fail=self.ctx.ctl.handle_error, key="play-liked")
 
 
 class ArtistPage(Page):

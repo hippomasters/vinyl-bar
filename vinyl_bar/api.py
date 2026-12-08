@@ -326,6 +326,22 @@ class SpotifyClient:
                 return dev
         raise errors.DeviceNotFound()
 
+    def user_id(self) -> str:
+        """Spotify user ID of the logged-in account (cached)."""
+        cached = getattr(self, "_user_id", None)
+        if cached:
+            return cached
+        data = self._request("GET", "/me") or {}
+        uid = data.get("id") if isinstance(data, dict) else None
+        if not isinstance(uid, str) or not uid:
+            raise errors.ApiError(500, "Spotify did not return a user ID")
+        self._user_id = uid
+        return uid
+
+    def liked_context_uri(self) -> str:
+        """Context URI of Liked Songs, as the Spotify app plays it."""
+        return f"spotify:user:{self.user_id()}:collection"
+
     def queue(self) -> tuple[Track | None, list[Track]]:
         data = self._request("GET", "/me/player/queue") or {}
         current = _track(data.get("currently_playing"))
