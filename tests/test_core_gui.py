@@ -30,7 +30,7 @@ if READY:
     from vinyl_bar import settings
     from vinyl_bar.fake import FakeSpotify
     from vinyl_bar.fake_player import DEMO, FakePlayer
-    from vinyl_bar.panel.controller import FALLBACK_ALBUM_INFO, Controller
+    from vinyl_bar.panel.controller import FALLBACK_ALBUM_INFO, FALLBACK_LIST_INFO, Controller
     from vinyl_bar.panel.tasks import Tasks
     from vinyl_bar.panel.window import PanelWindow
 
@@ -91,6 +91,28 @@ class StockSpotifydPanelTest(unittest.TestCase):
         self.assertTrue(pump(lambda: self.ctl.state is not None and self.ctl.state.track is not None
                              and self.ctl.state.track.uri == song.uri, timeout=4))
         self.assertEqual(self.ctl.state.context_uri, song.album.uri)
+
+    def _settled_layout(self):
+        # Wait until the revealed line has its real width (420 px panel).
+        lay = self.win.line_text.get_layout
+        pump(lambda: self.win.line_text.get_width() > 0 and lay().get_width() > 0, timeout=2)
+        pump(timeout=0.3)
+        return lay()
+
+    def test_fallback_info_line_is_not_cut_off(self):
+        for text in (FALLBACK_ALBUM_INFO, FALLBACK_LIST_INFO):
+            self.ctl.emit("info", text)
+            self.assertTrue(pump(lambda: self.win.line_rev.get_child_revealed()))
+            layout = self._settled_layout()
+            self.assertFalse(layout.is_ellipsized(), text)
+            self.assertLessEqual(layout.get_line_count(), 2, text)
+            self.assertEqual(self.win.line_text.get_text(), text)
+
+    def test_short_error_line_stays_one_line(self):
+        from vinyl_bar import errors
+        self.ctl.handle_error(errors.NoConnection())
+        self.assertTrue(pump(lambda: self.win.line_rev.get_child_revealed()))
+        self.assertEqual(self._settled_layout().get_line_count(), 1)
 
 
 @unittest.skipUnless(READY, "GTK4/libadwaita and a display are required")

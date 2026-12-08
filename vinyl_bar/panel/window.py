@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from gi.repository import Gdk, Gio, GLib, Gtk
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 from vinyl_bar import errors, paths
 from vinyl_bar.panel import layer, logic, menu, position
@@ -116,7 +116,14 @@ class PanelWindow(Gtk.ApplicationWindow):
         self.tabbar = tabbar
 
         self.line_glyph = glyph("alert")
-        self.line_text = label("", ellipsize=True)
+        # Up to two lines, so longer notes (stock-spotifyd fallback) are not
+        # cut off at 420 px; short ones keep the single 37 px line.
+        self.line_text = label("", "line-text", ellipsize=True)
+        self.line_text.set_wrap(True)
+        self.line_text.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.line_text.set_lines(2)
+        self.line_text.set_max_width_chars(1)
+        self.line_text.set_hexpand(True)
         self.line = hbox(self.line_glyph, self.line_text, classes=("errorline",))
         self.line_rev = Gtk.Revealer(child=self.line)
         self.line_rev.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)

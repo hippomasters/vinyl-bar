@@ -6,7 +6,7 @@ sway) and `grim`. Usage:
     VINYL_BAR_FAKE=1 python3 tests/panel_screens.py SCENE OUT.png
 
 Scenes: now-playing library search queue context-menu error-player-off
-error-login settings artist devices error-line search-more compact-scroll
+error-login settings artist devices error-line info-line search-more compact-scroll
 """
 
 from __future__ import annotations
@@ -145,6 +145,9 @@ def scene(win):
     elif SCENE == "error-line":
         later(600, lambda: (win.ctl.handle_error(__import__("vinyl_bar.errors").errors.RateLimited(12)),
                             done(700)))
+    elif SCENE == "info-line":
+        from vinyl_bar.panel.controller import FALLBACK_ALBUM_INFO
+        later(600, lambda: (win.ctl.emit("info", FALLBACK_ALBUM_INFO), done(700)))
     elif SCENE == "compact-scroll":
         def scroll():
             win.open_liked()

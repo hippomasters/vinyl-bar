@@ -216,6 +216,7 @@ window.vinyl-catcher {
   font-size: 13px;
 }
 .vinyl .errorline .icon { font-size: 17px; margin-right: 10px; }
+.vinyl .errorline .line-text { margin: 5px 0; }
 .vinyl .errorline.info {
   color: rgba(240, 232, 216, 0.86);
   background-color: rgba(255, 255, 255, 0.06);
