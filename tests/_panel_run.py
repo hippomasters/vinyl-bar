@@ -39,4 +39,44 @@ if os.environ.get("VINYL_TEST_REPORT_ACTIVE") == "1":
 
     _app.App._active_changed = _report_active
 
+if os.environ.get("VINYL_TEST_REPORT_CATCHER") == "1":
+    # Print the click catcher's size as GTK allocates it ("catcher-size W H"),
+    # and "panel-mapped" when the panel is on screen (layer mode).
+    layer.preload()  # before `gi`, as run() does
+    import gi
+
+    gi.require_version("Gdk", "4.0")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import GLib
+
+    from vinyl_bar.panel import window as _window
+
+    _catcher_init = _window.Catcher.__init__
+    _panel_init = _window.PanelWindow.__init__
+
+    def _report_catcher(self, app, L, *a, **kw):
+        _catcher_init(self, app, L, *a, **kw)
+        print("catcher-zone %d" % L.get_exclusive_zone(self), flush=True)
+        last = [None]
+
+        def poll():
+            size = (self.get_width(), self.get_height())
+            if self.get_mapped() and size != last[0]:
+                last[0] = size
+                print("catcher-size %d %d" % size, flush=True)
+            return GLib.SOURCE_CONTINUE
+
+        GLib.timeout_add(50, poll)
+
+    def _report_panel(self, *a, **kw):
+        _panel_init(self, *a, **kw)
+        L = layer.module()
+        if L is not None and L.is_layer_window(self):
+            print("panel-zone %d" % L.get_exclusive_zone(self), flush=True)
+        self.connect("map", lambda *_: GLib.timeout_add(
+            300, lambda: print("panel-mapped", flush=True)))
+
+    _window.Catcher.__init__ = _report_catcher
+    _window.PanelWindow.__init__ = _report_panel
+
 raise SystemExit(run(sys.argv[1:]))

@@ -99,11 +99,14 @@ short-lived `wlrctl` calls lose pointer focus on headless Sway.
   window with one stderr line.
 
 **Layer mode.** The panel is on OVERLAY with namespace `vinyl-bar` and EXCLUSIVE
-keyboard focus. A transparent full-screen catcher (`vinyl-bar-catcher`, TOP,
-keyboard NONE) takes the closing click; it does not pass the click on. It uses a
+keyboard focus. A transparent catcher (`vinyl-bar-catcher`, TOP, keyboard NONE)
+takes the closing click; it does not pass the click on. It is anchored to all
+four edges with exclusive zone 0, so the compositor fits it into the area that
+bars leave free: taps and swipes on Waybar still reach Waybar while the panel
+is open (`tests/test_panel_catcher.py`). It uses a
 transparent texture, because an empty `Gtk.Box` gives no buffer and the layer
-never maps. The exclusive zone is −1, so margins are measured from the screen
-edge.
+never maps. The panel's exclusive zone is −1, so its margins are measured from
+the screen edge.
 
 **Window mode.** The same `PanelWindow` without layer-shell: undecorated, not
 resizable, title "Vinyl Bar", no catcher. Esc closes it. Focus loss closes it

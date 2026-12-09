@@ -33,6 +33,10 @@ Bar input, rebuilt from measurements on a real touchpad
   95 %. Vinyl Bar now takes the Spotify Web API level as the start value in
   that case and sets the volume over MPRIS. (Reproduced with test players;
   not yet confirmed on real hardware.)
+- While the panel was open, its transparent click catcher covered Waybar, so a
+  tap on the bar icon (to close the panel) and swipes on it did nothing. The
+  catcher now covers only the screen area that bars leave free. The panel
+  stays where it was.
 
 ## 0.2.0 (9 December 2026)
 
