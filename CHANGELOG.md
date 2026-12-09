@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- While the panel was open, its transparent click catcher covered Waybar, so a
+  tap on the bar icon (to close the panel) and swipes on it did nothing. The
+  catcher now covers only the screen area that bars leave free. The panel
+  stays where it was.
+
 ## 0.2.0 (9 December 2026)
 
 Vinyl Bar now runs on more desktops and players, not only Hyprland with a
