@@ -28,12 +28,38 @@ from vinyl_bar import paths
 COMMANDS = ("next", "prev", "toggle", "play-pause", "vol-up", "vol-down")
 TRACK_COMMANDS = ("next", "prev")
 VOLUME_COMMANDS = ("vol-up", "vol-down")
+# Sent over the socket by the native Waybar module (native/module.c), one per
+# recognized gesture. Not `vinyl-bar ctl` words, and not debounced: the module
+# already sends exactly one song change per swipe. "g-vol" takes a signed
+# percent: "g-vol +10", "g-vol -5".
+GESTURE_COMMANDS = ("g-next", "g-prev", "g-vol")
+GESTURE_TRACK_COMMANDS = ("g-next", "g-prev")
+GESTURE_VOLUME_MAX_PCT = 100
 
 TRACK_LOCK_S = 1.0          # at most one song change per second
 VOLUME_AFTER_TRACK_S = 0.5  # ignore volume steps right after a song change
 VOLUME_STEP_PCT = 5
 
 USAGE = "usage: vinyl-bar ctl next|prev|toggle|play-pause|vol-up|vol-down"
+
+
+def parse_message(text: str) -> tuple[str, int | None] | None:
+    """A socket message -> (word, argument), or None if it is not valid.
+
+    "next" -> ("next", None); "g-vol -5" -> ("g-vol", -5).
+    """
+    if text in COMMANDS or text in GESTURE_TRACK_COMMANDS:
+        return (text, None)
+    word, sep, arg = text.partition(" ")
+    if word != "g-vol" or not sep:
+        return None
+    digits = arg[1:] if arg[:1] in ("+", "-") else arg
+    if not (digits.isascii() and digits.isdigit()) or len(digits) > 3:
+        return None
+    pct = int(arg)
+    if pct == 0 or abs(pct) > GESTURE_VOLUME_MAX_PCT:
+        return None
+    return ("g-vol", pct)
 
 
 class Debouncer:
@@ -56,10 +82,10 @@ class Debouncer:
             return self._since_track(now) >= self.track_lock_s
         if cmd in VOLUME_COMMANDS:
             return self._since_track(now) >= self.volume_after_track_s
-        return True
+        return True  # gesture words, play/pause
 
     def commit(self, cmd: str, now: float) -> None:
-        if cmd in TRACK_COMMANDS:
+        if cmd in TRACK_COMMANDS or cmd in GESTURE_TRACK_COMMANDS:
             self.last_track = now
 
     def accept(self, cmd: str, now: float) -> bool:
@@ -80,11 +106,15 @@ class Debouncer:
         return d
 
 
-def action_for(cmd: str, reverse: bool = False) -> tuple:
+def action_for(cmd: str, reverse: bool = False, arg: int | None = None) -> tuple:
     """Map a command word to a Player call: (method, *args)."""
-    if cmd in TRACK_COMMANDS:
-        forward = (cmd == "next") != reverse
+    if cmd in TRACK_COMMANDS or cmd in GESTURE_TRACK_COMMANDS:
+        forward = (cmd in ("next", "g-next")) != reverse
         return ("next",) if forward else ("previous",)
+    if cmd == "g-vol":
+        if not isinstance(arg, int) or isinstance(arg, bool):
+            raise ValueError(cmd)
+        return ("volume_step", arg)
     if cmd == "vol-up":
         return ("volume_step", VOLUME_STEP_PCT)
     if cmd == "vol-down":

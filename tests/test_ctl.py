@@ -99,6 +99,58 @@ class ActionTest(unittest.TestCase):
         self.assertEqual(p.calls, [("volume_step", -5), ("previous",)])
 
 
+class GestureMessageTest(unittest.TestCase):
+    """Words the native Waybar module sends (one per recognized gesture)."""
+
+    def test_parse(self):
+        self.assertEqual(ctl.parse_message("g-next"), ("g-next", None))
+        self.assertEqual(ctl.parse_message("g-prev"), ("g-prev", None))
+        self.assertEqual(ctl.parse_message("g-vol +10"), ("g-vol", 10))
+        self.assertEqual(ctl.parse_message("g-vol -5"), ("g-vol", -5))
+        self.assertEqual(ctl.parse_message("g-vol 100"), ("g-vol", 100))
+        self.assertEqual(ctl.parse_message("g-vol -100"), ("g-vol", -100))
+        # the old words still parse, without an argument
+        for word in ctl.COMMANDS:
+            self.assertEqual(ctl.parse_message(word), (word, None))
+
+    def test_parse_rejects(self):
+        for bad in ("", "g-vol", "g-vol x", "g-vol 0", "g-vol +101", "g-vol -101", "g-vol 1.5",
+                    "g-vol +5 6", "g-next 1", "next 1", "g-vol  5", " g-next", "g-next\n",
+                    "g-vol ٥", "g-vol +-5", "G-NEXT", "rm -rf"):
+            self.assertIsNone(ctl.parse_message(bad), repr(bad))
+
+    def test_actions(self):
+        self.assertEqual(ctl.action_for("g-next"), ("next",))
+        self.assertEqual(ctl.action_for("g-prev"), ("previous",))
+        self.assertEqual(ctl.action_for("g-next", reverse=True), ("previous",))
+        self.assertEqual(ctl.action_for("g-prev", reverse=True), ("next",))
+        self.assertEqual(ctl.action_for("g-vol", arg=15), ("volume_step", 15))
+        self.assertEqual(ctl.action_for("g-vol", reverse=True, arg=-5), ("volume_step", -5))
+
+    def test_gesture_words_are_not_debounced(self):
+        d = ctl.Debouncer()
+        self.assertTrue(d.accept("g-next", 0.0))
+        self.assertTrue(d.accept("g-prev", 0.1))   # a second swipe right after: kept
+        self.assertTrue(d.accept("g-vol", 0.15))   # volume right after a song change: kept
+        self.assertTrue(d.accept("next", 1.1))
+        self.assertTrue(d.accept("g-next", 1.2))   # an old-style burst does not block a swipe
+
+    def test_gesture_song_change_still_locks_old_words(self):
+        # A Hyprland four-finger swipe (old word) right after a bar swipe is
+        # the same intent; keep the old one-per-second rule for old words.
+        d = ctl.Debouncer()
+        self.assertTrue(d.accept("g-next", 0.0))
+        self.assertFalse(d.accept("next", 0.5))
+        self.assertFalse(d.accept("vol-up", 0.2))
+
+    def test_cli_does_not_take_gesture_words(self):
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(ctl.run(["g-next"]), 2)
+            self.assertEqual(ctl.run(["g-vol", "+5"]), 2)
+        self.assertIn("usage", err.getvalue())
+
+
 class TempRuntime(unittest.TestCase):
     """Points XDG_RUNTIME_DIR at a short temp dir (AF_UNIX path limit)."""
 

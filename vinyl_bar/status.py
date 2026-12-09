@@ -265,13 +265,17 @@ class StatusHelper:
         return self._delay(self._position(self.clock()))
 
     # --- commands -------------------------------------------------------
-    def handle_command(self, word: str) -> bool:
-        if word not in ctl.COMMANDS:
+    def handle_command(self, message: str) -> bool:
+        """One socket message: an old `ctl` word or a gesture word with its
+        argument (see ctl.parse_message)."""
+        parsed = ctl.parse_message(message)
+        if parsed is None:
             return False
+        word, arg = parsed
         now = self.clock()
         accepted = self.debouncer.accept(word, now)
-        if self.debug:  # VINYL_BAR_DEBUG=1: for tuning smooth-scrolling-threshold
-            print(f"vinyl-bar status: {word} {'accepted' if accepted else 'ignored'} at {now:.3f}",
+        if self.debug:  # VINYL_BAR_DEBUG=1: timing of every command
+            print(f"vinyl-bar status: {message} {'accepted' if accepted else 'ignored'} at {now:.3f}",
                   file=sys.stderr, flush=True)
         if not accepted:
             return False
@@ -279,7 +283,7 @@ class StatusHelper:
             reverse = bool(self.settings_loader().swipe_reverse)
         except Exception:  # noqa: BLE001 - a bad settings file must not stop controls
             reverse = False
-        self.run_action(ctl.action_for(word, reverse))
+        self.run_action(ctl.action_for(word, reverse, arg))
         return True
 
     def perform_action(self, action: tuple) -> None:
@@ -434,7 +438,7 @@ class ControlServer:
             except OSError:
                 break
             word = data.decode("ascii", "replace").strip()
-            if word in ctl.COMMANDS:
+            if ctl.parse_message(word) is not None:
                 words.append(word)
         return words
 

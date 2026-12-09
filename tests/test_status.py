@@ -449,6 +449,59 @@ class CommandTest(HelperCase):
         self.assertIn("Player is not running", self.err.getvalue())
 
 
+class GestureCommandTest(HelperCase):
+    """g-next / g-prev / g-vol from the native Waybar module: one message per
+    recognized gesture, so the helper does not debounce them."""
+
+    def test_two_quick_swipes_give_two_song_changes(self):
+        h = self.make()
+        self.assertTrue(h.handle_command("g-next"))
+        self.clock.advance(0.4)
+        self.assertTrue(h.handle_command("g-next"))
+        self.clock.advance(0.1)
+        self.assertTrue(h.handle_command("g-prev"))
+        self.assertEqual(self.player.calls, [("next",), ("next",), ("previous",)])
+
+    def test_volume_right_after_a_song_change(self):
+        h = self.make()
+        h.handle_command("g-next")
+        h.handle_command("g-vol +10")
+        h.handle_command("g-vol -5")
+        self.assertEqual(self.player.calls, [("next",), ("volume_step", 10), ("volume_step", -5)])
+
+    def test_panel_swipe_reverse_setting_applies(self):
+        h = self.make(reverse=True)
+        h.handle_command("g-next")
+        h.handle_command("g-prev")
+        h.handle_command("g-vol +5")
+        self.assertEqual(self.player.calls, [("previous",), ("next",), ("volume_step", 5)])
+
+    def test_old_words_keep_their_debounce(self):
+        h = self.make()
+        h.handle_command("g-next")
+        self.clock.advance(0.5)
+        self.assertFalse(h.handle_command("next"))
+        self.assertEqual(self.player.calls, [("next",)])
+
+    def test_bad_messages_ignored(self):
+        h = self.make()
+        for bad in ("g-vol", "g-vol 500", "g-vol x", "g-next now", "g-vol +5 +5"):
+            self.assertFalse(h.handle_command(bad), bad)
+        self.assertEqual(self.player.calls, [])
+
+    def test_debug_log(self):
+        h = self.make()
+        h.debug = True
+        h.handle_command("g-vol -10")
+        self.assertIn("vinyl-bar status: g-vol -10 accepted", self.err.getvalue())
+
+    def test_worker_merges_gesture_volume_steps(self):
+        act = status.ctl.action_for
+        merged = status.ActionWorker.merge([act("g-vol", arg=5), act("g-vol", arg=10),
+                                            act("g-next"), act("g-vol", arg=-5)])
+        self.assertEqual(merged, [("volume_step", 15), ("next",), ("volume_step", -5)])
+
+
 class WorkerTest(unittest.TestCase):
     def test_worker_runs_in_order_and_merges_volume(self):
         p = FakePlayer(SONG)
@@ -539,6 +592,9 @@ class ControlServerTest(SocketCase):
             self.assertTrue(ctl.send(word, self.path))
         self.assertEqual(s.recv_commands(), ["next", "vol-up", "play-pause"])
         self.assertEqual(s.recv_commands(), [])
+        for msg in ("g-next", "g-vol +10", "g-vol 9999", "g-prev"):
+            self.assertTrue(ctl.send(msg, self.path))
+        self.assertEqual(s.recv_commands(), ["g-next", "g-vol +10", "g-prev"])
 
     def test_stale_socket_is_replaced(self):
         old = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
