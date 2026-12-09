@@ -1,0 +1,6 @@
+# Source distribution: the Python package comes from pyproject.toml. Add the
+# native Waybar module sources and the touchpad trace its tests replay, so
+# the sdist can build and test vinyl_bar_waybar.so.
+graft native
+include tests/data/touchpad-trace-elan.log
+global-exclude __pycache__ *.py[cod]

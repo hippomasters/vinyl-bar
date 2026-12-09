@@ -4,12 +4,14 @@ _pkgname=vinyl-bar
 pkgver=0.1.0.r0.g0000000
 pkgrel=1
 pkgdesc="Spotify mini player for Waybar (GTK4 panel + status helper)"
-arch=('any')
+# The native Waybar module (vinyl_bar_waybar.so) is compiled.
+arch=('x86_64' 'aarch64')
 url="https://github.com/hippomasters/vinyl-bar"
 license=('Unlicense')
 depends=('python' 'python-requests' 'python-gobject' 'python-cairo'
-         'gtk4' 'libadwaita' 'gtk4-layer-shell')
-makedepends=('git' 'python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+         'gtk4' 'libadwaita' 'gtk4-layer-shell' 'gtk3')
+makedepends=('git' 'python-build' 'python-installer' 'python-setuptools' 'python-wheel'
+             'gcc' 'meson' 'pkgconf' 'gtk3')
 optdepends=('spotifyd: Spotify Connect player that runs in the background'
             'waybar: the bar that shows the Vinyl Bar icon'
             'playerctl: control the player from the command line')
@@ -28,10 +30,15 @@ pkgver() {
 build() {
     cd "$_pkgname"
     python -m build --wheel --no-isolation
+    arch-meson native build-native
+    meson compile -C build-native
 }
 
 check() {
     cd "$_pkgname"
+    # C tests: gesture recognizer (replays the recorded touchpad trace) and
+    # the JSON reader.
+    meson test -C build-native --print-errorlogs
     # GUI tests skip themselves when there is no display. Leaked files or
     # HTTP responses are errors.
     python -W error::ResourceWarning -m unittest discover -s tests
@@ -40,5 +47,7 @@ check() {
 package() {
     cd "$_pkgname"
     python -m installer --destdir="$pkgdir" dist/*.whl
+    # /usr/lib/vinyl-bar/vinyl_bar_waybar.so
+    meson install -C build-native --destdir "$pkgdir"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

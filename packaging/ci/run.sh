@@ -5,20 +5,25 @@
 #   ./packaging/ci/run.sh all arch|debian|fedora    (as root, from the clone)
 #
 # Steps: install system packages, make a non-root user, then as that user:
-# unit tests without a display, the full suite (GUI too) under headless sway,
-# `make install` / `make uninstall`, `pip install .` into a venv, and on Arch
-# the PKGBUILD (printsrcinfo + makepkg -si).
+# build the native Waybar module and run its C tests, unit tests without a
+# display, the full suite (GUI and native module too) under headless sway,
+# `make install` / `make uninstall` (with a module load check), `pip install .`
+# into a venv, and on Arch the PKGBUILD (printsrcinfo + makepkg -si).
 #
 # The package lists below are the ones packaging/DEPENDENCIES.md documents;
 # tests/test_packaging.py checks that both say the same thing.
 set -euo pipefail
 
-# --- package lists (runtime = what users need; test = what CI adds) -----------
-ARCH_RUNTIME="python python-requests python-gobject python-cairo gtk4 libadwaita gtk4-layer-shell"
+# --- package lists (runtime = what users need; build = to compile the native
+# --- Waybar module; test = what CI adds) ---------------------------------------
+ARCH_RUNTIME="python python-requests python-gobject python-cairo gtk4 libadwaita gtk4-layer-shell gtk3"
+ARCH_BUILD="gcc meson pkgconf gtk3"
 ARCH_TEST="sway wtype dbus make git lua sudo base-devel python-pip python-setuptools python-build python-installer python-wheel"
-DEBIAN_RUNTIME="python3 python3-requests python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 libgtk4-layer-shell0 gir1.2-gtk4layershell-1.0"
+DEBIAN_RUNTIME="python3 python3-requests python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 libgtk4-layer-shell0 gir1.2-gtk4layershell-1.0 libgtk-3-0t64"
+DEBIAN_BUILD="gcc libc6-dev meson libgtk-3-dev pkg-config"
 DEBIAN_TEST="sway wtype dbus make git lua5.4 python3-venv python3-pip python3-setuptools ca-certificates util-linux procps"
-FEDORA_RUNTIME="python3 python3-requests python3-gobject python3-cairo gobject-introspection gtk4 libadwaita gtk4-layer-shell"
+FEDORA_RUNTIME="python3 python3-requests python3-gobject python3-cairo gobject-introspection gtk4 libadwaita gtk4-layer-shell gtk3"
+FEDORA_BUILD="gcc meson gtk3-devel pkgconf-pkg-config"
 FEDORA_TEST="sway wtype dbus-daemon make git lua python3-pip python3-setuptools util-linux shadow-utils findutils procps-ng"
 
 USER_NAME=builder
@@ -42,13 +47,13 @@ check_no_leaks() {
 deps() {
     case $1 in
     arch)
-        pacman -Syu --noconfirm --needed $ARCH_RUNTIME $ARCH_TEST ;;
+        pacman -Syu --noconfirm --needed $ARCH_RUNTIME $ARCH_BUILD $ARCH_TEST ;;
     debian)
         export DEBIAN_FRONTEND=noninteractive
         apt-get update
-        apt-get install -y --no-install-recommends $DEBIAN_RUNTIME $DEBIAN_TEST ;;
+        apt-get install -y --no-install-recommends $DEBIAN_RUNTIME $DEBIAN_BUILD $DEBIAN_TEST ;;
     fedora)
-        dnf install -y --setopt=install_weak_deps=False $FEDORA_RUNTIME $FEDORA_TEST ;;
+        dnf install -y --setopt=install_weak_deps=False $FEDORA_RUNTIME $FEDORA_BUILD $FEDORA_TEST ;;
     *) echo "unknown distro: $1" >&2; exit 2 ;;
     esac
 }
@@ -88,6 +93,11 @@ user_tests() {
     cd "$SRC_HOME"
     python3 --version
 
+    log "native Waybar module: build and C tests (gesture recognizer replays the touchpad trace)"
+    meson setup build/native native
+    meson compile -C build/native
+    meson test -C build/native --print-errorlogs
+
     log "non-GUI tests (no display)"
     rc=0
     env -u WAYLAND_DISPLAY -u DISPLAY python3 $PYW -m unittest discover -s tests 2>&1 \
@@ -102,7 +112,8 @@ user_tests() {
     python3 packaging/ci/gui_check.py
     # No retries: every test must pass on the first run.
     rc=0
-    dbus-run-session -- python3 $PYW -m unittest discover -s tests -v 2>&1 | tee /tmp/suite.log || rc=$?
+    VINYL_BAR_NATIVE_REQUIRED=1 dbus-run-session -- python3 $PYW -m unittest discover -s tests -v 2>&1 \
+        | tee /tmp/suite.log || rc=$?
     if [ "$rc" -ne 0 ]; then
         echo "test suite failed (exit $rc)"; exit "$rc"
     fi
@@ -110,21 +121,25 @@ user_tests() {
     echo "Skipped tests:"; grep -E '\.\.\. skipped' /tmp/suite.log || echo "  (none)"
     # The skip note is on the same line as the test name; "ok" may not be
     # (warnings can come between), so count names and skips only.
-    gui_total=$(grep -cE '\(test_panel_gui\.[^)]*\) \.\.\. ' /tmp/suite.log || true)
-    gui_skip=$(grep -cE '\(test_panel_gui\..*\.\.\. skipped' /tmp/suite.log || true)
-    echo "GUI tests: $gui_total run, $gui_skip skipped"
-    if [ "$gui_total" -eq 0 ] || [ "$gui_skip" -ne 0 ]; then
-        echo "GUI tests did not run under sway"; exit 1
-    fi
+    for group in test_panel_gui test_native_module; do
+        total=$(grep -cE "\\(${group}\\.[^)]*\\) \\.\\.\\. " /tmp/suite.log || true)
+        skipped=$(grep -cE "\\(${group}\\..*\\.\\.\\. skipped" /tmp/suite.log || true)
+        echo "$group: $total run, $skipped skipped"
+        if [ "$total" -eq 0 ] || [ "$skipped" -ne 0 ]; then
+            echo "$group did not run under sway"; exit 1
+        fi
+    done
 
     log "make install PREFIX=\$HOME/.local"
     make install PREFIX="$HOME/.local"
     (cd /tmp && "$HOME/.local/bin/vinyl-bar" --version)
     (cd /tmp && VINYL_BAR_FAKE=1 timeout 3 "$HOME/.local/bin/vinyl-bar" status | head -n 1) || true
     smoke_panel "$HOME/.local/bin/vinyl-bar"
+    smoke_module "$HOME/.local/lib/vinyl-bar/vinyl_bar_waybar.so" "$HOME/.local/bin/vinyl-bar"
     make uninstall PREFIX="$HOME/.local"
     test ! -e "$HOME/.local/bin/vinyl-bar"
     test ! -e "$HOME/.local/share/vinyl-bar"
+    test ! -e "$HOME/.local/lib/vinyl-bar"
 
     log "pip install . into a venv with --system-site-packages"
     python3 -m venv --system-site-packages /tmp/venv-$USER_NAME
@@ -149,6 +164,21 @@ smoke_panel() {
     echo "panel stayed up for 6 s: ok"
 }
 
+# The installed Waybar module must load in the Waybar-like test host, start
+# the installed `vinyl-bar status` (fake backend) and show its state.
+smoke_module() {
+    local module=$1 command=$2 rc=0
+    test -x "$module"
+    printf 'wait-class playing 20000\nreport\ndeinit\nwait 500\n' > /tmp/smoke-module.txt
+    (cd /tmp && VINYL_BAR_FAKE=1 "$SRC_HOME/build/native/vinyl-test-host" "$module" \
+        /tmp/smoke-module.txt "command=\"$command\"") >/tmp/module.log 2>&1 || rc=$?
+    cat /tmp/module.log
+    if [ "$rc" -ne 0 ] || ! grep -q '"playing": true' /tmp/module.log; then
+        echo "native module smoke test failed (exit $rc)"; exit 1
+    fi
+    echo "native module loaded and showed the helper's state: ok"
+}
+
 user_arch_pkg() {
     cd "$SRC_HOME"
     log "makepkg --printsrcinfo"
@@ -162,10 +192,11 @@ user_arch_pkg() {
     grep '^source=' /tmp/pkgbuild/PKGBUILD
     (cd /tmp/pkgbuild && makepkg -si --noconfirm)
     pacman -Qi vinyl-bar-git
-    pacman -Ql vinyl-bar-git | grep -E 'bin/vinyl-bar|style.css|contrib'
+    pacman -Ql vinyl-bar-git | grep -E 'bin/vinyl-bar|style.css|contrib|vinyl_bar_waybar.so'
     (cd /tmp && /usr/bin/vinyl-bar --version)
     start_sway
     smoke_panel /usr/bin/vinyl-bar
+    smoke_module /usr/lib/vinyl-bar/vinyl_bar_waybar.so /usr/bin/vinyl-bar
     sudo pacman -Rns --noconfirm vinyl-bar-git
 }
 

@@ -109,6 +109,13 @@ class WheelTest(unittest.TestCase):
         self.assertFalse(any("tests/" in n for n in names))
 
 
+def _can_build_native() -> bool:
+    if not (shutil.which("meson") and shutil.which("pkg-config")
+            and (shutil.which("cc") or shutil.which("gcc"))):
+        return False
+    return subprocess.run(["pkg-config", "--exists", "gtk+-3.0"]).returncode == 0
+
+
 @unittest.skipUnless(shutil.which("make"), "needs make")
 class MakeInstallTest(unittest.TestCase):
     def setUp(self):
@@ -118,14 +125,20 @@ class MakeInstallTest(unittest.TestCase):
         self.env.pop("PYTHONPATH", None)
         self.env.pop("VINYL_BAR_PYTHON", None)
         self.env["VINYL_BAR_PYTHON"] = sys.executable
+        # Without a C toolchain and GTK 3 headers, test the install without
+        # the Waybar module (CI has both, so there it is always built).
+        self.native = _can_build_native()
+        if os.environ.get("VINYL_BAR_NATIVE_REQUIRED") == "1":
+            self.assertTrue(self.native, "meson, cc, pkg-config or GTK 3 headers missing")
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def make(self, *args, prefix=None):
-        return subprocess.run(["make", "-s", "-C", str(ROOT), *args,
+        native = [] if self.native else ["NATIVE=0"]
+        return subprocess.run(["make", "-s", "-C", str(ROOT), *args, *native,
                                f"PREFIX={prefix or self.prefix}"],
-                              capture_output=True, text=True, env=self.env, timeout=120)
+                              capture_output=True, text=True, env=self.env, timeout=600)
 
     def test_install_run_uninstall(self):
         res = self.make("install")
@@ -133,6 +146,10 @@ class MakeInstallTest(unittest.TestCase):
         share = self.prefix / "share/vinyl-bar"
         for f in _package_files() | _contrib_files() | {"LICENSE", "bin/vinyl-bar"}:
             self.assertTrue((share / f).is_file(), f)
+        module = self.prefix / "lib/vinyl-bar/vinyl_bar_waybar.so"
+        if self.native:
+            self.assertTrue(module.is_file())
+            self.assertEqual(module.stat().st_mode & 0o777, 0o755)
         link = self.prefix / "bin/vinyl-bar"
         self.assertTrue(link.is_symlink())
         self.assertEqual(os.readlink(link), "../share/vinyl-bar/bin/vinyl-bar")
@@ -147,7 +164,23 @@ class MakeInstallTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
         self.assertFalse(share.exists())
         self.assertFalse(os.path.lexists(link))
+        self.assertFalse((self.prefix / "lib/vinyl-bar").exists())
         self.assertTrue((self.prefix / "bin").is_dir())
+
+    def test_install_without_native_module(self):
+        res = subprocess.run(["make", "-s", "-C", str(ROOT), "install", "NATIVE=0",
+                              f"PREFIX={self.prefix}"],
+                             capture_output=True, text=True, env=self.env, timeout=120)
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertTrue((self.prefix / "share/vinyl-bar/bin/vinyl-bar").is_file())
+        self.assertFalse((self.prefix / "lib").exists())
+
+    def test_uninstall_keeps_foreign_files_in_lib_folder(self):
+        lib = self.prefix / "lib/vinyl-bar"
+        lib.mkdir(parents=True)
+        (lib / "mine.txt").write_text("keep")
+        self.assertEqual(self.make("uninstall").returncode, 0)
+        self.assertTrue((lib / "mine.txt").exists())
 
     def test_refuses_old_git_clone_install(self):
         share = self.prefix / "share/vinyl-bar"
@@ -201,13 +234,23 @@ def _bash_array(name: str) -> list[str]:
 class PkgbuildTest(unittest.TestCase):
     def test_fields(self):
         self.assertEqual(_bash_array("pkgname"), ["vinyl-bar-git"])
-        self.assertEqual(_bash_array("arch"), ["any"])
+        # compiled: the native Waybar module
+        self.assertEqual(_bash_array("arch"), ["x86_64", "aarch64"])
         self.assertEqual(_bash_array("license"), ["Unlicense"])
         depends = set(_bash_array("depends"))
         self.assertTrue({"python", "python-requests", "python-gobject", "gtk4",
-                         "libadwaita", "gtk4-layer-shell"} <= depends)
+                         "libadwaita", "gtk4-layer-shell", "gtk3"} <= depends)
+        self.assertTrue({"gcc", "meson", "pkgconf", "gtk3"} <= set(_bash_array("makedepends")))
         opt = {o.split(":")[0] for o in _bash_array("optdepends")}
         self.assertEqual(opt, {"spotifyd", "waybar", "playerctl"})
+
+    def test_builds_tests_and_installs_the_module(self):
+        text = PKGBUILD.read_text()
+        self.assertIn("meson compile -C build-native", text)
+        self.assertIn("meson test -C build-native", text)
+        self.assertIn('meson install -C build-native --destdir "$pkgdir"', text)
+        self.assertIn("install_dir: get_option('prefix') / 'lib' / 'vinyl-bar'",
+                      (ROOT / "native/meson.build").read_text())
 
     def test_srcinfo_matches(self):
         """.SRCINFO must list the same depends as the PKGBUILD (AUR needs it)."""
@@ -226,7 +269,7 @@ DEPS_DOC = ROOT / "packaging/DEPENDENCIES.md"
 def _ci_lists() -> dict[str, list[str]]:
     text = CI_SCRIPT.read_text()
     return {m.group(1): m.group(2).split()
-            for m in re.finditer(r'^([A-Z]+_(?:RUNTIME|TEST))="([^"]*)"$', text, re.M)}
+            for m in re.finditer(r'^([A-Z]+_(?:RUNTIME|BUILD|TEST))="([^"]*)"$', text, re.M)}
 
 
 class WorkflowTest(unittest.TestCase):
@@ -243,15 +286,24 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(os.access(CI_SCRIPT, os.X_OK))
 
     def test_docs_match_ci_packages(self):
-        """packaging/DEPENDENCIES.md shows the same runtime packages CI installs."""
+        """packaging/DEPENDENCIES.md shows the same runtime and build packages CI installs."""
         lists = _ci_lists()
         doc = DEPS_DOC.read_text()
         for distro in ("ARCH", "DEBIAN", "FEDORA"):
-            runtime = lists[f"{distro}_RUNTIME"]
-            self.assertTrue(runtime, distro)
-            line = " ".join(runtime)
-            self.assertIn(line, doc, distro)
+            for kind in ("RUNTIME", "BUILD"):
+                packages = lists[f"{distro}_{kind}"]
+                self.assertTrue(packages, (distro, kind))
+                line = " ".join(packages)
+                self.assertIn(line, doc, (distro, kind))
         self.assertEqual(set(lists["ARCH_RUNTIME"]), set(_bash_array("depends")))
+        self.assertTrue(set(lists["ARCH_BUILD"]) <= set(_bash_array("makedepends")))
+
+    def test_ci_builds_and_requires_the_native_module(self):
+        script = CI_SCRIPT.read_text()
+        self.assertIn("meson setup build/native native", script)
+        self.assertIn("meson test -C build/native", script)
+        self.assertIn("VINYL_BAR_NATIVE_REQUIRED=1", script)
+        self.assertIn("test_native_module", script)  # counted: must run, not skip
 
     def test_ci_never_retries_failed_tests(self):
         """A test must pass on its first run in CI; no retry wrappers."""
