@@ -492,7 +492,8 @@ class PanelWindow(Gtk.ApplicationWindow):
 
 
 class Catcher(Gtk.Window):
-    """Transparent full-screen layer under the panel: a click on it closes the panel."""
+    """Transparent layer under the panel, over the free screen area (not over
+    bars): a click on it closes the panel."""
 
     def __init__(self, app, L, monitor_name, on_click):
         super().__init__(application=app)
@@ -503,7 +504,10 @@ class Catcher(Gtk.Window):
         L.set_layer(self, L.Layer.TOP)
         for edge in (L.Edge.TOP, L.Edge.BOTTOM, L.Edge.LEFT, L.Edge.RIGHT):
             L.set_anchor(self, edge, True)
-        L.set_exclusive_zone(self, -1)
+        # 0, not -1: the compositor fits the catcher into the area other layer
+        # surfaces leave free, so it never covers a bar's exclusive zone (Waybar
+        # on the same TOP layer would otherwise get no taps or swipes).
+        L.set_exclusive_zone(self, 0)
         L.set_keyboard_mode(self, L.KeyboardMode.NONE)
         mon = find_monitor(monitor_name)
         if mon is not None:
