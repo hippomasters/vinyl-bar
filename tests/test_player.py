@@ -315,6 +315,40 @@ class ControlTests(unittest.TestCase):
         p.volume_step(5)
         self.assertEqual(bus.sets[-1][5], 1.0)
 
+    def test_volume_steps_build_on_the_last_set_volume(self):
+        # The player still reports 42 % (it has not caught up): quick steps
+        # start from what this Player set, not from the stale read.
+        now = [100.0]
+        p, bus, _ = make()
+        p._clock = lambda: now[0]
+        for _ in range(3):
+            p.volume_step(1)
+            now[0] += 0.03
+        p.volume_step(-5)
+        self.assertEqual([s[5] for s in bus.sets], [0.43, 0.44, 0.45, 0.4])
+        reads = [c for c in bus.calls if c[3] == "GetAll"]
+        self.assertEqual(len(reads), 1)                   # only before the first step
+        # after a pause of VOLUME_TARGET_TTL_S the player is asked again
+        now[0] += player.VOLUME_TARGET_TTL_S
+        p.volume_step(1)
+        self.assertEqual(bus.sets[-1][5], 0.43)            # 42 % (read) + 1
+        # a failed write is not trusted as a base
+        bus.fail.add("set_property")
+        with self.assertRaises(errors.VinylBarError):  # falls back to the Web API: no device
+            p.volume_step(1)
+        bus.fail.clear()
+        bus.props["Volume"] = 0.2
+        p.volume_step(1)
+        self.assertEqual(bus.sets[-1][5], 0.21)
+
+    def test_volume_step_rounds_the_read_volume_to_whole_percent(self):
+        p, bus, _ = make(props=dict(PROPS, Volume=0.4987))  # a log curve's read-back
+        p.volume_step(1)
+        self.assertEqual(bus.sets[-1][5], 0.51)
+        p, bus, _ = make(props=dict(PROPS, Volume=0.005))
+        p.volume_step(-1)
+        self.assertEqual(bus.sets[-1][5], 0.0)
+
     def test_volume_step_without_readable_volume_uses_web_api_level(self):
         props = {k: v for k, v in PROPS.items() if k != "Volume"}
         client = FakeClient([VINYL_ACTIVE])  # Web API: 40 %

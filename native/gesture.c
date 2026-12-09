@@ -20,13 +20,19 @@
  * give_up_travel = 6.0 units
  *     A swipe that is still diagonal after this is ignored: doing nothing is
  *     better than the wrong action.
- * volume_step_travel = 5.0 units
- *     One clean up swipe in the trace moved 13.7 units; the long ones 20-50.
- *     First step at 1.5 units, then one per 5 units: 15 units = 3 steps,
- *     20 units = 4 steps (of 5 % each).
+ * volume_pct_per_unit = 1.0 %
+ *     The same gain as the old 5 % per 5 units, in 1 % changes instead of
+ *     5 % jumps. Recorded up/down swipes travel 2-21 units: 2-21 %.
+ *     The position is round(travel), so the first 1-2 % come at the
+ *     decision (1.5 units, fast feedback) and the end position is within
+ *     0.5 + hysteresis = 0.8 % of the travel.
  * volume_hysteresis = 0.3 units
- *     Stops a finger that rests on a step boundary from flipping the volume
- *     up and down. Small against the 5 unit step.
+ *     A change needs the finger 0.3 units past the half-way point between
+ *     two positions, so a finger must move back 2 x 0.3 = 0.6 units to undo
+ *     a change: jitter smaller than that never flips the volume up and down.
+ *     Less than 0.5, so the position never lags a whole percent.
+ * wheel_step_pct = 5 %
+ *     One wheel notch, as before.
  */
 #include "gesture.h"
 
@@ -41,8 +47,9 @@ void vb_gesture_config_default(vb_gesture_config *cfg) {
   cfg->decide_travel = 1.5;
   cfg->dominance = 2.0;
   cfg->give_up_travel = 6.0;
-  cfg->volume_step_travel = 5.0;
+  cfg->volume_pct_per_unit = 1.0;
   cfg->volume_hysteresis = 0.3;
+  cfg->wheel_step_pct = 5;
   cfg->reverse = false;
 }
 
@@ -72,16 +79,17 @@ static vb_action song(const vb_gesture *g, bool right) {
   return a;
 }
 
-static vb_action volume(int steps) {
-  vb_action a = {steps ? VB_ACT_VOLUME : VB_ACT_NONE, steps};
+static vb_action volume(int pct) {
+  vb_action a = {pct ? VB_ACT_VOLUME : VB_ACT_NONE, pct};
   return a;
 }
 
-/* Volume position (signed steps) for finger travel p, up = positive. */
+/* Volume position (signed percent) for finger travel p, up = positive:
+ * the travel times the gain, rounded to whole percent. */
 static int volume_position(const vb_gesture_config *c, double p) {
-  double a = fabs(p);
-  if (a < c->decide_travel) return 0;
-  int n = 1 + (int)floor((a - c->decide_travel) / c->volume_step_travel);
+  double a = floor(fabs(p) * c->volume_pct_per_unit + 0.5);
+  if (a > 1000) a = 1000; /* far beyond 0..100 %; keeps the int safe */
+  int n = (int)a;
   return p > 0 ? n : -n;
 }
 
@@ -95,9 +103,9 @@ static vb_action follow_volume(vb_gesture *g) {
     target = ahead;
   else if (behind < g->volume_emitted)
     target = behind;
-  int steps = target - g->volume_emitted;
+  int change = target - g->volume_emitted;
   g->volume_emitted = target;
-  return volume(steps);
+  return volume(change);
 }
 
 static vb_action decide(vb_gesture *g) {
@@ -110,7 +118,7 @@ static vb_action decide(vb_gesture *g) {
   }
   if (ay >= g->cfg.dominance * ax) {
     g->axis = VB_AXIS_Y;
-    /* First step right away, without hysteresis: fast feedback. */
+    /* The position right away, without hysteresis: fast feedback. */
     g->volume_emitted = volume_position(&g->cfg, -g->y);
     return volume(g->volume_emitted);
   }
@@ -156,7 +164,7 @@ static vb_action wheel_smooth(vb_gesture *g, int64_t t_us, double dx, double dy)
   if (fabs(g->wheel_y) >= 1.0) {
     int n = (int)trunc(g->wheel_y);
     g->wheel_y -= n;
-    return volume(-n);
+    return volume(-n * g->cfg.wheel_step_pct);
   }
   if (fabs(g->wheel_x) >= 1.0) {
     bool right = g->wheel_x > 0;
@@ -177,9 +185,9 @@ vb_action vb_gesture_notch(vb_gesture *g, int64_t t_us, vb_dir dir) {
   g->wheel_last_us = t_us;
   switch (dir) {
     case VB_DIR_UP:
-      return volume(1);
+      return volume(g->cfg.wheel_step_pct);
     case VB_DIR_DOWN:
-      return volume(-1);
+      return volume(-g->cfg.wheel_step_pct);
     case VB_DIR_RIGHT:
       return song(g, true);
     case VB_DIR_LEFT:

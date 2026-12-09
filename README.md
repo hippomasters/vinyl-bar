@@ -366,8 +366,8 @@ and starts it again if it stops (after 1, 2, 4 … 30 s).
 | Tap | Open or close the panel |
 | Two-finger tap (right click) | Play / pause |
 | Two-finger swipe left / right | Previous / next song: one per swipe, as soon as the swipe is clear (~20 ms) |
-| Two-finger swipe up / down | Volume follows the fingers: 5 % at once, then 5 % per further step of travel; nothing after the fingers stop |
-| Mouse wheel | One step per notch |
+| Two-finger swipe up / down | Volume follows the fingers like a knob, smoothly: about 1 % per unit of travel (a long swipe is ~15–20 %), sent in 1 % changes at most every 30 ms; up and back down in one swipe works; nothing after the fingers stop |
+| Mouse wheel | 5 % per notch |
 | Middle click | Nothing |
 
 The touch area is at least 36 px wide and as high as the bar. The panel
@@ -417,7 +417,7 @@ Test the icon without Spotify: `VINYL_BAR_FAKE=1 vinyl-bar status`
 | Tap | Open or close the panel |
 | Two-finger tap | Play / pause |
 | Two-finger swipe left / right | Previous / next song |
-| Two-finger swipe up / down | Volume +5 % / −5 % |
+| Two-finger swipe up / down | Volume +5 % / −5 % per scroll event (`custom/vinyl`). The native module changes it smoothly instead, in 1 % changes: see [Waybar module (native)](#waybar-module-native) |
 | Middle click | Nothing |
 
 - One swipe changes one song: after a song change, more song events are

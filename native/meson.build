@@ -11,7 +11,7 @@ add_project_arguments('-D_GNU_SOURCE', language: 'c')
 m_dep = cc.find_library('m', required: false)
 
 # Pure C units, no GTK: unit-tested on their own.
-core = static_library('vinyl-core', ['gesture.c', 'json.c'],
+core = static_library('vinyl-core', ['gesture.c', 'coalesce.c', 'json.c'],
   dependencies: [m_dep],
   gnu_symbol_visibility: 'hidden',
   pic: true,

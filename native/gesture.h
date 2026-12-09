@@ -11,10 +11,13 @@
  * Output: at most one vb_action per event.
  *   - A sideways swipe gives exactly one NEXT or PREV, at the moment the
  *     direction is clear. The rest of that gesture does nothing.
- *   - An up/down swipe gives VOLUME steps while the fingers move. The volume
- *     follows the finger position since the start of the gesture (like a
- *     knob), so a back-and-forth swipe goes up and down again, and nothing
- *     comes after the fingers stop.
+ *   - An up/down swipe gives VOLUME changes in whole percent while the
+ *     fingers move, one 1 % change per unit of travel. The volume follows
+ *     the finger position since the start of the gesture (like a knob), so
+ *     a back-and-forth swipe goes up and down again, and nothing comes after
+ *     the fingers stop. The module coalesces these small changes in time
+ *     (coalesce.h).
+ *   - A mouse wheel notch gives one VOLUME change of wheel_step_pct.
  *   - A gesture ends at is_stop or after quiet_gap_us without events. Every
  *     gesture starts from zero: nothing carries over.
  *
@@ -37,7 +40,7 @@ typedef enum { VB_ACT_NONE = 0, VB_ACT_NEXT, VB_ACT_PREV, VB_ACT_VOLUME } vb_kin
 
 typedef struct {
   vb_kind kind;
-  int steps; /* VB_ACT_VOLUME only: +n = n steps up, -n = n steps down */
+  int pct; /* VB_ACT_VOLUME only: signed change in percent (+3 = 3 % up) */
 } vb_action;
 
 typedef struct {
@@ -50,11 +53,14 @@ typedef struct {
   double dominance;
   /* No clear axis after this much travel: the gesture is ignored. */
   double give_up_travel;
-  /* Volume: the first step comes when the direction is decided, then one
-   * more step per this much travel. */
-  double volume_step_travel;
-  /* Hysteresis for volume steps, in travel units. */
+  /* Touchpad volume gain in percent per unit of vertical travel. The volume
+   * position is round(travel * gain), counted from the gesture start. */
+  double volume_pct_per_unit;
+  /* Hysteresis for the volume position, in travel units. Must be less than
+   * half a percent step (0.5 / volume_pct_per_unit). */
   double volume_hysteresis;
+  /* Mouse wheel: percent per notch. */
+  int wheel_step_pct;
   /* Swap NEXT and PREV (volume is not changed). */
   bool reverse;
 } vb_gesture_config;
@@ -73,7 +79,7 @@ typedef struct {
   int64_t last_us;
   double x, y;       /* signed travel since the gesture started */
   vb_axis axis;
-  int volume_emitted; /* signed volume steps sent in this gesture */
+  int volume_emitted; /* signed volume percent given in this gesture */
   /* mouse wheel */
   bool seen_notch;
   int64_t wheel_last_us;

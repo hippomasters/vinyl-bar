@@ -12,9 +12,11 @@
  *   is started again after 1, 2, 4 ... 30 s.
  * - Scroll events go to the gesture recognizer (gesture.c). Each decision is
  *   one datagram to the helper's control socket ($XDG_RUNTIME_DIR/
- *   vinyl-bar.sock): "g-next", "g-prev" or "g-vol <+-pct>". The socket is
- *   non-blocking; if the helper is busy or absent the message is dropped and
- *   logged.
+ *   vinyl-bar.sock): "g-next", "g-prev" or "g-vol <+-pct>". Touchpad volume
+ *   changes (1 % each) are added up by the coalescer (coalesce.c): at most
+ *   one "g-vol" per 30 ms, the rest sent at the end of the gesture. The
+ *   socket is non-blocking; if the helper is busy or absent the message is
+ *   dropped and logged.
  * - Tap (button 1 release) runs `vinyl-bar toggle`; right click sends
  *   "play-pause"; middle click does nothing.
  *
@@ -32,6 +34,7 @@
 #include <gio/gunixsocketaddress.h>
 #include <gtk/gtk.h>
 
+#include "coalesce.h"
 #include "gesture.h"
 #include "json.h"
 
@@ -64,7 +67,7 @@ const size_t wbcffi_version = 2;
 /* ------------------------------------------------------------------ module */
 
 #define GLYPH_IDLE "\xf3\xb0\xa5\xa0" /* U+F0960 md-disc_player */
-#define VOLUME_STEP_PCT 5
+#define VOLUME_MIN_GAP_US 30000       /* at most one "g-vol" per 30 ms (coalesce.c) */
 #define BACKOFF_MAX_S 30
 #define BACKOFF_RESET_US (10 * G_USEC_PER_SEC) /* a child that ran this long was fine */
 #define LOG_REPEAT_US (60 * G_USEC_PER_SEC)
@@ -92,6 +95,8 @@ struct Vinyl {
   GtkWidget *box;   /* GtkEventBox: the hit area, full bar height */
   GtkWidget *label; /* name "vinyl", classes playing / paused / off */
   vb_gesture gesture;
+  vb_coalescer volume; /* touchpad volume changes not sent yet */
+  guint volume_timer;
   char *command;
   int min_width;
   bool debug;
@@ -317,7 +322,7 @@ static char *socket_path(void) {
   return path;
 }
 
-static void send_message(Vinyl *v, const char *msg) {
+static void send_message_note(Vinyl *v, const char *msg, const char *note) {
   GError *err = NULL;
   if (!v->sock) {
     v->sock = g_socket_new(G_SOCKET_FAMILY_UNIX, G_SOCKET_TYPE_DATAGRAM, G_SOCKET_PROTOCOL_DEFAULT,
@@ -331,7 +336,9 @@ static void send_message(Vinyl *v, const char *msg) {
   }
   gssize n = g_socket_send_to(v->sock, v->sock_addr, msg, strlen(msg), NULL, &err);
   if (n >= 0) {
-    if (v->debug) vlog(v, NULL, "sent \"%s\" at %.3f", msg, g_get_monotonic_time() / 1e6);
+    if (v->debug)
+      vlog(v, NULL, "sent \"%s\" at %.3f%s%s%s", msg, g_get_monotonic_time() / 1e6,
+           note ? " (" : "", note ? note : "", note ? ")" : "");
     return;
   }
   if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_WOULD_BLOCK))
@@ -344,26 +351,72 @@ static void send_message(Vinyl *v, const char *msg) {
   g_clear_error(&err);
 }
 
-static void dispatch(Vinyl *v, vb_action a) {
+static void send_message(Vinyl *v, const char *msg) { send_message_note(v, msg, NULL); }
+
+/* -------------------------------------------------------- volume changes */
+
+static void send_volume(Vinyl *v, int pct, const char *note) {
+  if (pct == 0) return;
   char msg[32];
+  g_snprintf(msg, sizeof msg, "g-vol %+d", CLAMP(pct, -VB_COALESCE_MAX_PCT, VB_COALESCE_MAX_PCT));
+  send_message_note(v, msg, note);
+}
+
+static void schedule_volume(Vinyl *v);
+
+static gboolean volume_timer_cb(gpointer data) {
+  Vinyl *v = data;
+  v->volume_timer = 0;
+  send_volume(v, vb_coalescer_poll(&v->volume, g_get_monotonic_time()), NULL);
+  schedule_volume(v); /* woke up early, or more than 100 % pending */
+  return G_SOURCE_REMOVE;
+}
+
+/* A timer for the pending touchpad volume change, if there is one. */
+static void schedule_volume(Vinyl *v) {
+  gint64 due = vb_coalescer_deadline(&v->volume);
+  if (due < 0) {
+    if (v->volume_timer) g_source_remove(v->volume_timer);
+    v->volume_timer = 0;
+    return;
+  }
+  if (v->volume_timer) return;
+  gint64 wait = due - g_get_monotonic_time();
+  guint ms = wait <= 0 ? 0 : (guint)((wait + 999) / 1000);
+  v->volume_timer = g_timeout_add(ms, volume_timer_cb, v);
+}
+
+/* Send the pending touchpad volume change now: at the end of a gesture, and
+ * before any other message so the helper gets them in order. */
+static void flush_volume(Vinyl *v, const char *note) {
+  send_volume(v, vb_coalescer_flush(&v->volume, g_get_monotonic_time()), note);
+  schedule_volume(v);
+}
+
+static void dispatch(Vinyl *v, vb_action a, bool finger, bool stop) {
   switch (a.kind) {
     case VB_ACT_NEXT:
+      flush_volume(v, NULL);
       send_message(v, "g-next");
       break;
     case VB_ACT_PREV:
+      flush_volume(v, NULL);
       send_message(v, "g-prev");
       break;
-    case VB_ACT_VOLUME: {
-      int pct = CLAMP(a.steps * VOLUME_STEP_PCT, -100, 100);
-      if (pct == 0) break;
-      g_snprintf(msg, sizeof msg, "g-vol %+d", pct);
-      send_message(v, msg);
+    case VB_ACT_VOLUME:
+      if (finger) {
+        send_volume(v, vb_coalescer_add(&v->volume, g_get_monotonic_time(), a.pct), NULL);
+        schedule_volume(v);
+      } else { /* wheel notch: one message each, as before */
+        flush_volume(v, NULL);
+        send_volume(v, a.pct, NULL);
+      }
       break;
-    }
     case VB_ACT_NONE:
     default:
       break;
   }
+  if (finger && stop) flush_volume(v, "gesture end");
 }
 
 /* ----------------------------------------------------------------- events */
@@ -391,16 +444,18 @@ static gboolean on_scroll(GtkWidget *w, GdkEventScroll *e, gpointer data) {
   Vinyl *v = data;
   gint64 t = event_time_us(v, e->time);
   vb_action a = {VB_ACT_NONE, 0};
+  bool finger = false, stop = false;
   if (e->direction == GDK_SCROLL_SMOOTH) {
     GdkDevice *dev = gdk_event_get_source_device((GdkEvent *)e);
     bool wheel = dev && gdk_device_get_source(dev) == GDK_SOURCE_MOUSE;
-    bool stop = gdk_event_is_scroll_stop_event((GdkEvent *)e);
+    finger = !wheel;
+    stop = gdk_event_is_scroll_stop_event((GdkEvent *)e);
     a = vb_gesture_scroll(&v->gesture, t, e->delta_x, e->delta_y, stop,
                           wheel ? VB_SRC_WHEEL : VB_SRC_FINGER);
     if (v->debug)
       vlog(v, NULL, "scroll %s t=%.3f dx=%.4f dy=%.4f stop=%d -> %s %d",
            wheel ? "wheel" : "finger", t / 1e6, e->delta_x, e->delta_y, stop,
-           vb_action_name(a.kind), a.steps);
+           vb_action_name(a.kind), a.pct);
   } else {
     vb_dir dir = e->direction == GDK_SCROLL_UP     ? VB_DIR_UP
                  : e->direction == GDK_SCROLL_DOWN ? VB_DIR_DOWN
@@ -409,9 +464,9 @@ static gboolean on_scroll(GtkWidget *w, GdkEventScroll *e, gpointer data) {
     a = vb_gesture_notch(&v->gesture, t, dir);
     if (v->debug)
       vlog(v, NULL, "notch %d t=%.3f -> %s %d", (int)e->direction, t / 1e6,
-           vb_action_name(a.kind), a.steps);
+           vb_action_name(a.kind), a.pct);
   }
-  dispatch(v, a);
+  dispatch(v, a, finger, stop);
   return TRUE;
 }
 
@@ -445,8 +500,10 @@ static gboolean on_release(GtkWidget *w, GdkEventButton *e, gpointer data) {
   if (e->x < 0 || e->y < 0 || e->x >= al.width || e->y >= al.height) return TRUE; /* dragged off */
   if (e->button == GDK_BUTTON_PRIMARY)
     spawn_toggle(v);
-  else if (e->button == GDK_BUTTON_SECONDARY)
+  else if (e->button == GDK_BUTTON_SECONDARY) {
+    flush_volume(v, NULL);
     send_message(v, "play-pause");
+  }
   return TRUE;
 }
 
@@ -522,6 +579,7 @@ void *wbcffi_init(const wbcffi_init_info *info, const wbcffi_config_entry *entri
   vb_gesture_config_default(&gcfg);
   read_config(v, &gcfg, entries, n);
   vb_gesture_init(&v->gesture, &gcfg);
+  vb_coalescer_init(&v->volume, VOLUME_MIN_GAP_US);
   v->sock_path = socket_path();
   v->sock_addr = g_unix_socket_address_new(v->sock_path);
 
@@ -557,6 +615,10 @@ void wbcffi_deinit(void *instance) {
   Vinyl *v = instance;
   if (!v) return;
   if (v->restart_id) g_source_remove(v->restart_id);
+  if (v->volume_timer) g_source_remove(v->volume_timer);
+  v->volume_timer = 0;
+  /* a change still pending is sent, not lost */
+  send_volume(v, vb_coalescer_flush(&v->volume, g_get_monotonic_time()), NULL);
   if (v->child) {
     child_stop(v->child);
     v->child = NULL;

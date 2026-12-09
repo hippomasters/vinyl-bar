@@ -12,7 +12,8 @@
  *   wait MS                 run the main loop for MS milliseconds
  *   scroll SRC DX DY STOP T_US   smooth scroll event (SRC finger|wheel)
  *   trace FILE PACE_US      every event of a touchpad trace file, one per
- *                           PACE_US of real time, with the trace's own times
+ *                           PACE_US of real time, with the trace's own times;
+ *                           PACE_US "real": the trace's own spacing
  *   notch DIR T_US          wheel notch (DIR up|down|left|right)
  *   click BUTTON            press and release
  *   enter / leave           pointer crossing into / out of the module
@@ -66,13 +67,20 @@ static gboolean root_handler(GtkWidget *w, GdkEvent *e, gpointer data) {
   return TRUE;
 }
 
-static void run_for(int ms) {
-  gint64 end = g_get_monotonic_time() + (gint64)ms * 1000;
-  while (g_get_monotonic_time() < end) {
-    while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
-    g_usleep(1000);
+static void pump(void) {
+  while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+}
+
+/* Run the main loop (events, timers) until the monotonic time end_us. */
+static void run_until(gint64 end_us) {
+  pump();
+  for (gint64 now = g_get_monotonic_time(); now < end_us; now = g_get_monotonic_time()) {
+    g_usleep((gulong)MIN(500, end_us - now));
+    pump();
   }
 }
+
+static void run_for(int ms) { run_until(g_get_monotonic_time() + (gint64)ms * 1000); }
 
 static GtkWidget *module_box(void) { return gtk_bin_get_child(GTK_BIN(root_box)); }
 
@@ -196,6 +204,12 @@ static void report(void) {
   g_free(text_json);
 }
 
+/* pace_us > 0: one event per pace_us of real time. pace_us == 0 ("real"):
+ * the trace's own timing, with pauses longer than REAL_GAP_CAP_US cut to
+ * that (they are between gestures). The main loop runs while waiting, so
+ * the module's timers fire as they would in Waybar. */
+#define REAL_GAP_CAP_US 600000
+
 static int replay_trace(const char *path, int pace_us) {
   FILE *f = fopen(path, "r");
   if (!f) {
@@ -204,6 +218,8 @@ static int replay_trace(const char *path, int pace_us) {
   }
   char line[256];
   int n = 0;
+  long long prev_t = -1;
+  gint64 at = g_get_monotonic_time();
   while (fgets(line, sizeof line, f)) {
     if (line[0] == '#' || line[0] == '\n') continue;
     long long t;
@@ -213,12 +229,17 @@ static int replay_trace(const char *path, int pace_us) {
     if (sscanf(line, "%lld %31s %31s %lf %lf %d %lf %lf", &t, src, dir, &dx, &dy, &stop, &x, &y) !=
         8)
       continue;
+    if (pace_us > 0)
+      at += pace_us;
+    else if (prev_t >= 0)
+      at += MIN(MAX(t - prev_t, 0), REAL_GAP_CAP_US);
+    prev_t = t;
+    run_until(at);
     send_scroll(GDK_SCROLL_SMOOTH, dx, dy, stop, t, touchpad);
     n++;
-    run_for(0);
-    g_usleep((gulong)pace_us);
   }
   fclose(f);
+  pump();
   return n;
 }
 
@@ -309,7 +330,7 @@ int main(int argc, char **argv) {
                   strcmp(a, "wheel") == 0 ? pointer : touchpad);
       run_for(2);
     } else if (strcmp(cmd, "trace") == 0) {
-      int sent = replay_trace(a, atoi(b));
+      int sent = replay_trace(a, strcmp(b, "real") == 0 ? 0 : MAX(atoi(b), 1));
       fprintf(stderr, "replayed %d trace events\n", sent);
       if (sent == 0) rc = 1;
     } else if (strcmp(cmd, "notch") == 0) {
