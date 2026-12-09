@@ -60,6 +60,7 @@ jobs:
         run: |
           tar tzf dist/*.tar.gz > /tmp/sdist.txt
           for f in native/meson.build native/module.c native/gesture.c native/gesture.h \
+                   native/coalesce.c native/coalesce.h \
                    native/json.c native/json.h native/tests/test-gesture.c \
                    native/tests/test-json.c native/tests/test-host.c \
                    tests/data/touchpad-trace-elan.log; do

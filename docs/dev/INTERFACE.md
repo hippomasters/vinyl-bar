@@ -35,6 +35,7 @@ contrib/hyprland/    vinyl-bar.lua gesture snippet
 native/              Waybar CFFI module in C (meson)
   module.c           vinyl_bar_waybar.so: widgets, status child, socket
   gesture.c/.h       gesture recognizer (no GTK)
+  coalesce.c/.h      volume change coalescer: at most one g-vol per 30 ms (no GTK)
   json.c/.h          JSON reader for status lines and config values
   tests/             C unit tests, test-host.c (Waybar-like loader)
 bin/vinyl-bar        launcher: python3 -m vinyl_bar "$@"
@@ -224,6 +225,14 @@ Waybar 0.16 CFFI ABI version 2; exports only `wbcffi_version`,
 - Gestures (`gesture.c`, no GTK): see the parameter notes at the top of
   `gesture.c`. Smooth events from a `GDK_SOURCE_MOUSE` device are wheel
   events; once a wheel notch was seen they are ignored (GTK 3 sends both).
+  Touchpad volume: 1 % per unit of vertical travel, in whole-percent
+  changes (position = round(travel), 0.3 unit hysteresis). Wheel notch: 5 %.
+- Volume messages (`coalesce.c`, no GTK): touchpad changes are added up and
+  sent as at most one `g-vol` per 30 ms (the first at once, the rest by a
+  GLib timer); a sum of 0 sends nothing. The pending change is sent at once
+  at `is_stop` (the only case of two messages < 30 ms apart) and before any
+  other message (`g-next`, `g-prev`, `play-pause`, a wheel notch), so the
+  helper gets everything in order and nothing trails after the fingers stop.
 - Event times come from the compositor (`GdkEventScroll.time`, ms), so a
   late main loop does not split or merge gestures.
 

@@ -67,7 +67,7 @@ reasons are at the top of `native/gesture.c`):
 | Direction decided at | 1.5 units on the larger axis | sideways swipes reach it 7–21 ms after the first event; smallest real gesture 2.1 units |
 | Dominance | larger axis ≥ 2 × smaller | sideways: no vertical travel (axis lock); up/down: ≤ 0.06 x per y at the decision |
 | Diagonal give-up | 6 units without a clear axis | — (nothing happens) |
-| Volume | first 5 % step at the decision, then one per 5 units; 0.3 unit hysteresis | 15 units = 3 steps, 20 units = 4 steps |
+| Volume | 1 % per unit of travel (position = round(travel)), 0.3 unit hysteresis; at most one `g-vol` per 30 ms, flushed at `is_stop` | 15 units = 15 %, 20 units = 20 %, in 1 % changes (0.3.0 before release: 5 % steps per 5 units, heard as jumps) |
 
 Differences from the draft:
 
@@ -89,4 +89,6 @@ Differences from the draft:
   branch.
 - Known limit: Linux queues at most `net.unix.max_dgram_qlen` (default 10)
   datagrams for the helper. If the helper's main loop stalls, extra volume
-  steps are dropped (logged), never delayed.
+  steps are dropped (logged), never delayed. The 30 ms coalescing keeps the
+  module at ~33 messages per second at most, so the queue only fills if the
+  helper's main loop stalls for about 300 ms.

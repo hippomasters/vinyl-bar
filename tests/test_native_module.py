@@ -185,13 +185,15 @@ class NativeModuleTest(NativeCase):
         self.assertEqual(songs, ["g-next"] * 5 + ["g-prev"] * 5 + ["g-next"], msgs)
         before_first_song = msgs[:msgs.index("g-next")]
         self.assertTrue(before_first_song and all(m.startswith("g-vol ") for m in before_first_song))
-        for m in msgs:
-            if m.startswith("g-vol "):
-                pct = int(m.split()[1])
-                self.assertTrue(pct != 0 and pct % 5 == 0, m)
+        touchpad_vol = [int(m.split()[1]) for m in before_first_song]
+        for pct in touchpad_vol:
+            # 1 % changes, a few added up per 30 ms (the replay runs 3.5x
+            # faster than the recording, so a few more per message here)
+            self.assertTrue(pct != 0 and abs(pct) <= 15, touchpad_vol)
+        self.assertGreater(len(touchpad_vol), 30)       # many small changes, not 5 % jumps
         self.assertIn("play-pause", msgs)
         self.assertEqual(msgs.count("play-pause"), 1)     # right click; middle does nothing
-        self.assertEqual(msgs[-3:], ["play-pause", "g-vol +5", "g-next"])  # notch: one step, twin dropped
+        self.assertEqual(msgs[-3:], ["play-pause", "g-vol +5", "g-next"])  # notch: 5 %, twin dropped
         self.assertNotIn("next", msgs)                    # never the debounced old words
         self.assertNotIn("vol-up", msgs)
 
@@ -199,6 +201,62 @@ class NativeModuleTest(NativeCase):
         self.assertEqual([c[0] for c in calls], ["status", "toggle"], err)  # one status child, one tap
         status_pid = int(calls[0][1])
         self.assertFalse(self.alive(status_pid), "status child still runs after deinit")
+
+    def test_trace_volume_is_smooth(self):
+        """The recorded swipes at their real speed: many small "g-vol"
+        changes, at most one per 30 ms, adding up to the finger travel, and
+        nothing after the fingers stop."""
+        listener = Listener(self.runtime / "vinyl-bar.sock")
+        self.addCleanup(listener.close)
+        steps = f"wait-class playing 5000\ntrace {TRACE} real\nwait 300\nreport\ndeinit\n"
+        reports, err = self.host(steps, "debug=true", timeout=120)
+        time.sleep(0.3)
+
+        # the trace's gestures, split as in native/tests/test-gesture.c
+        events = []
+        for line in TRACE.read_text().splitlines():
+            if line and not line.startswith("#"):
+                p = line.split()
+                events.append((int(p[0]), float(p[3]), float(p[4]), p[5] == "1"))
+        gesture_of, travel, g = [], [], 0
+        for i, (t, dx, dy, stop) in enumerate(events):
+            if len(travel) <= g:
+                travel.append(0.0)
+            gesture_of.append(g)
+            travel[g] -= dy  # fingers up = volume up
+            if stop or i + 1 == len(events) or events[i + 1][0] - t > 400_000:
+                g += 1
+        self.assertEqual(len(travel), 16)
+
+        # the module's debug log, in order: scroll events and sent messages
+        sent = []  # (gesture, pct, time, gesture_end)
+        scroll_i, after_stop = -1, False
+        for line in err.splitlines():
+            if "vinyl-bar module: scroll finger" in line:
+                scroll_i += 1
+                after_stop = " stop=1 " in line
+            elif 'sent "g-vol ' in line:
+                pct = int(line.split('"')[1].split()[1])
+                at = float(line.split(" at ")[1].split()[0])
+                end = line.endswith("(gesture end)")
+                self.assertFalse(after_stop and not end, f"sent after is_stop: {line}")
+                sent.append((gesture_of[scroll_i], pct, at, end))
+        self.assertEqual(scroll_i + 1, len(events))
+        # nothing dropped: the helper's socket got every message, in order
+        self.assertEqual([m for m in listener.messages if m.startswith("g-vol ")],
+                         [f"g-vol {pct:+d}" for _, pct, _, _ in sent])
+
+        for g in range(6):  # the 6 up/down swipes
+            mine = [s for s in sent if s[0] == g]
+            total = sum(pct for _, pct, _, _ in mine)
+            self.assertLessEqual(abs(total - travel[g]), 1.0, (g, total, travel[g]))
+            self.assertTrue(all(abs(pct) <= 5 for _, pct, _, _ in mine), mine)
+        self.assertGreater(len(sent), 100)
+        self.assertFalse([s for s in sent if s[0] >= 6], "sideways swipes changed the volume")
+        # rate: at most one message per 30 ms, except the flush at is_stop
+        for prev, cur in zip(sent, sent[1:]):
+            if not cur[3]:
+                self.assertGreaterEqual(cur[2] - prev[2], 0.0295, (prev, cur))
 
     def test_status_child_restarts_with_backoff(self):
         steps = "wait 6000\nreport\ndeinit\n"
