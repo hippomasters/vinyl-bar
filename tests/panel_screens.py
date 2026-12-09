@@ -7,6 +7,7 @@ sway) and `grim`. Usage:
 
 Scenes: now-playing library search queue context-menu error-player-off
 error-login settings artist devices error-line info-line search-more compact-scroll
+short-playlist-bottom
 """
 
 from __future__ import annotations
@@ -155,6 +156,22 @@ def scene(win):
                                  done(900)))
 
         later(600, scroll)
+    elif SCENE == "short-playlist-bottom":
+        # The 6-song "Short Walk", wheel-scrolled down to its end.
+        def open_short():
+            pl = next(p for p in win.playlists if p.name == "Short Walk")
+            win.open_playlist(pl)
+            later(700, lambda: wheel(24))
+
+        def wheel(n):
+            adj = win.navs["library"].top().scroller.get_vadjustment()
+            adj.set_value(adj.get_value() + 40)
+            if n > 1:
+                later(30, lambda: wheel(n - 1))
+            else:
+                done(900)
+
+        later(600, open_short)
     else:
         raise SystemExit(f"unknown scene {SCENE}")
 
