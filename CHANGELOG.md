@@ -9,8 +9,9 @@ Bar input, rebuilt from measurements on a real touchpad
 
 - Native Waybar module `cffi/vinyl` (`vinyl_bar_waybar.so`, C, GTK 3). It
   sees each touchpad gesture from start to end: one song change per sideways
-  swipe within ~20 ms, volume that follows the fingers and stops when they
-  stop, one step per mouse wheel notch. No process per scroll step. Touch
+  swipe within ~20 ms, volume that follows the fingers smoothly (1 % changes,
+  about 1 % per unit of travel, at most one message per 30 ms) and stops when
+  they stop, 5 % per mouse wheel notch. No process per scroll step. Touch
   area at least 36 px wide, full bar height. Built and installed by
   `make install` and the Arch package.
 - Control socket words `g-next`, `g-prev` and `g-vol <±pct>` for the module.
@@ -30,6 +31,15 @@ Bar input, rebuilt from measurements on a real touchpad
 
 ### Fixed
 
+- Touchpad volume swipes on the native module changed the volume in audible
+  jumps: one 5 % step (~3 dB with spotifyd's log volume curve) per 5 units of
+  travel. The volume now moves in 1 % changes with the same total per swipe
+  (1 % per unit of travel). The module adds the changes up and sends at most
+  one `g-vol` per 30 ms (the rest at once when the fingers stop), so the
+  helper's socket queue stays far from full. The helper starts each step from
+  the volume it set last (for 1 s) instead of reading the player back, so no
+  small step is lost while spotifyd is still applying the previous one; the
+  volume stays within 0–100 %.
 - Volume steps work before the player's volume has been changed once. A
   player whose MPRIS volume is unreadable, or (spotifyd 0.4.2) reads 1.0
   until its first change, made up swipes do nothing and down swipes jump to

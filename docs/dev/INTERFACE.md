@@ -198,7 +198,10 @@ mode 0600, one message per datagram, ASCII, at most 64 bytes) for:
 `ctl.parse_message(text) -> (word, arg) | None` checks a message; anything
 else is dropped. `g-next`/`g-prev` still start the 1.0 s lock for the old
 words. `swipe_reverse` is read for each `next`/`prev`/`g-next`/`g-prev`.
-Queued volume steps are added together into one player call.
+Queued volume steps are added together into one player call. Over MPRIS a
+step is one absolute `Set` of base + step (clamped to 0..100 %); the base is
+the volume the helper set less than 1 s ago (`VOLUME_TARGET_TTL_S`), else
+the player's `Volume` read back.
 `VINYL_BAR_DEBUG=1` logs each message with its monotonic receive time.
 `vinyl-bar ctl` accepts only the old words.
 
