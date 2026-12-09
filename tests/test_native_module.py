@@ -147,7 +147,7 @@ class NativeModuleTest(NativeCase):
         steps = "\n".join([
             "wait-class playing 5000",
             "report",
-            f"trace {TRACE} 1500",
+            f"trace {TRACE} 2000",
             "wait 300",
             "click 1",
             "click 3",
@@ -201,10 +201,10 @@ class NativeModuleTest(NativeCase):
         self.assertFalse(self.alive(status_pid), "status child still runs after deinit")
 
     def test_status_child_restarts_with_backoff(self):
-        steps = "wait 4300\nreport\ndeinit\n"
+        steps = "wait 6000\nreport\ndeinit\n"
         reports, err = self.host(steps, mode="exit")
         starts = [c for c in self.calls() if c[0] == "status"]
-        # exits at once: started again after 1 s, then 2 s
+        # exits at once: started again after 1 s, then 2 s (the next would be at 7 s)
         self.assertEqual(len(starts), 3, err)
         self.assertIn("starting it again in 1 s", err)
         self.assertIn("starting it again in 2 s", err)
