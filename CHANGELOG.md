@@ -37,6 +37,12 @@ Bar input, rebuilt from measurements on a real touchpad
   tap on the bar icon (to close the panel) and swipes on it did nothing. The
   catcher now covers only the screen area that bars leave free. The panel
   stays where it was.
+- Short lists (for example a playlist with 5 to 8 songs, or a short queue)
+  scroll to the last song again. Before, scrolling made Now Playing compact,
+  the list then fit, it jumped back to the top and Now Playing grew again: the
+  panel jittered and the last songs could not be reached. Now Playing now
+  becomes compact only if the list can still scroll after that, and grows back
+  only when you scroll to the top.
 
 ## 0.2.0 (9 December 2026)
 

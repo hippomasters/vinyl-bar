@@ -34,6 +34,7 @@ from vinyl_bar.panel.widgets import (
 
 PANEL_W, PANEL_H = 420, 600
 COMPACT_AT = 8  # px scrolled before Now Playing shrinks
+COMPACT_SPARE = 24  # px the list must still scroll once Now Playing has shrunk
 INFO_SECONDS = 2.5
 ERROR_SECONDS = 10
 
@@ -346,13 +347,31 @@ class PanelWindow(Gtk.ApplicationWindow):
             if key == "search" and nav is not None and len(nav.pages) == 1 \
                     and nav.pages[0].has_focus_in_field():
                 compact = True
-            elif page is not None and hasattr(page, "scrolled"):
-                y = page.scrolled()
-                compact = y > COMPACT_AT if not self._compact else y > 1
+            elif page is not None and hasattr(page, "scroller"):
+                compact = self._compact_for(page.scroller.get_vadjustment())
         if compact != self._compact:
             self._compact = compact
             self.head.set_visible_child_name("compact" if compact else "full")
         return GLib.SOURCE_REMOVE
+
+    def _compact_for(self, adj) -> bool:
+        """Compact or full for a list scrolled to `adj`, with hysteresis.
+
+        The strip gives the list `gain` px more room. A list that overflows by
+        less than that would fit once compact: GTK clamps the scroll value to 0,
+        the panel goes full again, the list overflows again, and so on (a
+        jittering loop; the last rows could not be reached). So shrink only if
+        the list can still scroll by more than COMPACT_SPARE afterwards; then
+        the value stays > 1 and only the user, scrolling back to the top,
+        brings the full Now Playing back.
+        """
+        y = adj.get_value()
+        if self._compact:
+            return y > 1
+        if y <= COMPACT_AT:
+            return False
+        gain = self.head.get_height() - self.mini.measure(Gtk.Orientation.VERTICAL, PANEL_W)[1]
+        return adj.get_upper() - adj.get_page_size() - gain > COMPACT_SPARE
 
     def expand(self):
         nav = self.current_nav()

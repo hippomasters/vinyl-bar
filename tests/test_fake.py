@@ -42,6 +42,13 @@ class FakeDataTest(unittest.TestCase):
         total_ms = sum(t.duration_ms for t in items.items)
         self.assertEqual(round(total_ms / 60000), 114)  # 1 h 54 min
 
+    def test_short_playlist_has_six_songs(self):
+        # The owner's case: a short list (6 songs) must scroll to its end.
+        pl = next(p for p in self.sp.my_playlists(0, 50).items if p.name == "Short Walk")
+        self.assertEqual(pl.total_tracks, 6)
+        items = self.sp.playlist_items(pl.id, 0, 50)
+        self.assertEqual((items.total, len(items.items), items.has_next), (6, 6, False))
+
     def test_deterministic(self):
         a = FakeSpotify(clock=self.clock).saved_tracks(0, 50)
         b = FakeSpotify(clock=self.clock).saved_tracks(0, 50)
