@@ -330,7 +330,8 @@ class Doctor:
         if running:
             return Check("Waybar is running", True)
         return Check("Waybar is not running", False,
-                     "Start Waybar and add the custom/vinyl module from contrib/waybar. "
+                     "Start Waybar and add the cffi/vinyl module (or the older custom/vinyl) "
+                     "from contrib/waybar. "
                      "Without Waybar, bind keys to vinyl-bar toggle and vinyl-bar ctl.")
 
     # -- output ------------------------------------------------------------

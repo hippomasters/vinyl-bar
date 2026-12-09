@@ -764,13 +764,37 @@ class ContribTest(unittest.TestCase):
             if key.startswith("on-") and " ctl " in cmd:
                 self.assertIn(cmd.split()[-1], ctl.COMMANDS)
 
+    def test_native_waybar_module(self):
+        import re
+        text = (ROOT / "contrib/waybar/vinyl-bar.jsonc").read_text()
+        conf = json.loads(re.sub(r"^\s*//.*$", "", text, flags=re.M))
+        self.assertEqual(list(conf), ["cffi/vinyl", "custom/vinyl"])  # native first
+        mod = conf["cffi/vinyl"]
+        self.assertEqual(mod["module_path"], "/usr/lib/vinyl-bar/vinyl_bar_waybar.so")
+        self.assertTrue(mod["tooltip"])
+        # every key the snippet documents is one native/module.c reads
+        module_c = (ROOT / "native/module.c").read_text()
+        for key in re.findall(r'^\s*// "([a-z-]+)":', text, flags=re.M):
+            self.assertIn(f'strcmp(key, "{key}")', module_c, key)
+        # no on-* keys: the module handles clicks and scrolls itself
+        self.assertFalse([k for k in mod if k.startswith("on-")])
+
+    def test_native_install_path_matches_packaging(self):
+        meson = (ROOT / "native/meson.build").read_text()
+        self.assertIn("name_prefix: ''", meson)
+        self.assertIn("shared_library('vinyl_bar_waybar'", meson)
+        makefile = (ROOT / "Makefile").read_text()
+        self.assertIn("LIBDIR = $(DESTDIR)$(PREFIX)/lib/vinyl-bar", makefile)
+        self.assertIn("MODULE = vinyl_bar_waybar.so", makefile)
+
     def test_css_colours(self):
         import re
         css = (ROOT / "contrib/waybar/vinyl-bar.css").read_text()
         body = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
         rules = dict((sel.strip(), decl.strip()) for sel, decl in re.findall(r"([^{}]+)\{([^}]*)\}", body))
-        sel = "#custom-vinyl.playing,\n#custom-vinyl.paused,\n#custom-vinyl.off"
-        self.assertEqual(rules[sel], "color: #FFFFFF;")  # white in every state (owner's choice)
+        for name in ("#vinyl", "#custom-vinyl"):
+            sel = f"{name}.playing,\n{name}.paused,\n{name}.off"
+            self.assertEqual(rules[sel], "color: #FFFFFF;")  # white in every state (owner's choice)
 
     def test_hyprland_gesture(self):
         import shutil

@@ -299,6 +299,70 @@ from time to time. When a release has the fix, remove the drop-in with
 spotifyd is GPL-3.0. If you give a patched binary to other people, the GPL
 requires you to also give them its source and your changes.
 
+## Waybar module (native)
+
+New in 0.3. A small C library that Waybar 0.16 loads as a `cffi` module. It
+replaces `custom/vinyl` (next section), which stays as a fallback.
+
+Why: a `custom` module gets no gesture data. Waybar adds up scroll distance
+across swipes, so a short swipe can turn the next one into the wrong action,
+and it starts a new `vinyl-bar ctl` process for every scroll step (slow). The
+native module sees each touchpad gesture from start to end and sends one
+short message per action to the running helper.
+
+**Install.** `make install` (section [Install](#install)) builds it and puts
+it in `~/.local/lib/vinyl-bar/vinyl_bar_waybar.so`. The Arch package puts it
+in `/usr/lib/vinyl-bar/vinyl_bar_waybar.so`. Building needs a C compiler,
+meson, pkg-config and the GTK 3 headers:
+
+| Distro | Build packages |
+|---|---|
+| Arch | `gcc meson pkgconf gtk3` |
+| Debian 13 | `gcc libc6-dev meson libgtk-3-dev pkg-config` |
+| Fedora | `gcc meson gtk3-devel pkgconf-pkg-config` |
+
+pip does not build it: run `make native` in a clone and use
+`build/native/vinyl_bar_waybar.so`.
+
+**Configure.** In `~/.config/waybar/config` put `"cffi/vinyl"` first in
+`modules-right` and add (full path; Waybar does not expand `~`):
+
+```jsonc
+"cffi/vinyl": {
+    "module_path": "/home/you/.local/lib/vinyl-bar/vinyl_bar_waybar.so"
+}
+```
+
+Optional keys: `"command"` (path to `vinyl-bar` if Waybar cannot find it),
+`"min-width"` (touch area in pixels, default 36), `"swipe-reverse"` (`true`
+swaps previous and next for this bar), `"tooltip"` (default `true`),
+`"debug"` (log every gesture to Waybar's log). Restart Waybar once so it
+loads the library. CSS: the icon is `#vinyl` with class `playing`, `paused`
+or `off`; see [contrib/waybar/vinyl-bar.css](contrib/waybar/vinyl-bar.css).
+Do not add `on-click` or `on-scroll-*` keys: the module handles clicks and
+scrolls itself.
+
+The module starts one `vinyl-bar status` per bar (as `custom/vinyl` did)
+and starts it again if it stops (after 1, 2, 4 … 30 s).
+
+| On the icon | Result |
+|---|---|
+| Tap | Open or close the panel |
+| Two-finger tap (right click) | Play / pause |
+| Two-finger swipe left / right | Previous / next song: one per swipe, as soon as the swipe is clear (~20 ms) |
+| Two-finger swipe up / down | Volume follows the fingers: 5 % at once, then 5 % per further step of travel; nothing after the fingers stop |
+| Mouse wheel | One step per notch |
+| Middle click | Nothing |
+
+The touch area is at least 36 px wide and as high as the bar. The panel
+setting `swipe_reverse` works here too; the `swipe-reverse` key and the
+setting cancel each other out, so use one.
+
+The numbers come from swipes recorded on an ELAN touchpad
+([tests/data](tests/data/touchpad-trace-elan.log)); CI replays them. To check
+your touchpad, set `"debug": true`, restart Waybar and read its log: each
+event shows `scroll finger … -> next` and each message `sent "g-next"`.
+
 ## Waybar
 
 Vinyl Bar adds one icon: `custom/vinyl`. The icon shows no text.

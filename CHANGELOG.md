@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+Bar input, rebuilt from measurements on a real touchpad
+(docs/dev/DESIGN-v0.3-input.md).
+
+### Added
+
+- Native Waybar module `cffi/vinyl` (`vinyl_bar_waybar.so`, C, GTK 3). It
+  sees each touchpad gesture from start to end: one song change per sideways
+  swipe within ~20 ms, volume that follows the fingers and stops when they
+  stop, one step per mouse wheel notch. No process per scroll step. Touch
+  area at least 36 px wide, full bar height. Built and installed by
+  `make install` and the Arch package.
+- Control socket words `g-next`, `g-prev` and `g-vol <±pct>` for the module.
+  They skip the burst debounce; the old words keep it.
+- CI builds the module on Arch, Debian and Fedora, replays the recorded
+  touchpad trace in C tests, loads the module in a Waybar-like host under
+  headless Sway, and builds it from the sdist.
+
+### Changed
+
+- `custom/vinyl` is now the fallback; the Waybar snippet and CSS cover both.
+- The Arch package is `x86_64`/`aarch64` (it holds compiled code) and depends
+  on `gtk3`.
+
+### Fixed
+
+- Volume steps work before the player's volume has been changed once. A
+  player whose MPRIS volume is unreadable, or (spotifyd 0.4.2) reads 1.0
+  until its first change, made up swipes do nothing and down swipes jump to
+  95 %. Vinyl Bar now takes the Spotify Web API level as the start value in
+  that case and sets the volume over MPRIS. (Reproduced with test players;
+  not yet confirmed on real hardware.)
+
 ## 0.2.0 (9 December 2026)
 
 Vinyl Bar now runs on more desktops and players, not only Hyprland with a

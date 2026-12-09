@@ -1,6 +1,9 @@
-# Vinyl Bar v0.3 — bar input, redesigned (draft for approval)
+# Vinyl Bar v0.3 — bar input, redesigned
 
-Status: DRAFT, 9 Dec 2026. Nothing changed yet. Based on measurements on the owner's laptop (Arch, Hyprland 0.57, Waybar 0.16.0, ELAN touchpad) and on Waybar 0.16.0 source code, not on code comments.
+Status: APPROVED 9 Dec 2026: D1 = A (native Waybar module in C), D2 = A
+(Previous keeps the Spotify rule). Based on measurements on the owner's laptop (Arch, Hyprland 0.57, Waybar 0.16.0, ELAN touchpad) and on Waybar 0.16.0 source code, not on code comments.
+
+Built on branch `native-bar` (section 5 lists what differs from this draft).
 
 ## 1. What is broken, with evidence
 
@@ -52,3 +55,38 @@ Waybar 0.16 loads C shared libraries as modules (`"cffi/vinyl"`, `waybar-cffi(5)
 |---|---|---|
 | D1 | Bar input | **A (recommended): native Waybar module in C** as above. Needs a C compiler to build (packages provide it). / B: keep the custom module and tune it (cannot fix the leftover-distance and per-event-process problems; known limits stay). |
 | D2 | Previous (swipe left, four-finger left, ⏮) | A: like Spotify: restart the song if it played more than 3 s, otherwise previous song. / B: always go to the previous song. |
+
+## 5. As built (branch `native-bar`)
+
+Parameters, tuned on `tests/data/touchpad-trace-elan.log` (16 gestures; the
+reasons are at the top of `native/gesture.c`):
+
+| Parameter | Value | From the trace |
+|---|---|---|
+| Gesture end | `is_stop`, or 250 ms without events | longest pause inside a gesture 164 ms; shortest between gestures 462 ms |
+| Direction decided at | 1.5 units on the larger axis | sideways swipes reach it 7–21 ms after the first event; smallest real gesture 2.1 units |
+| Dominance | larger axis ≥ 2 × smaller | sideways: no vertical travel (axis lock); up/down: ≤ 0.06 x per y at the decision |
+| Diagonal give-up | 6 units without a clear axis | — (nothing happens) |
+| Volume | first 5 % step at the decision, then one per 5 units; 0.3 unit hysteresis | 15 units = 3 steps, 20 units = 4 steps |
+
+Differences from the draft:
+
+- Up/down swipes in the trace often go back and forth inside one gesture
+  (e.g. 29 units up, then 49 down). The volume follows the finger position
+  like a knob, so it goes back down too, and stops with the fingers.
+- Volume is sent as relative steps (`g-vol ±pct`), not absolute targets: the
+  module does not know the player's volume. The helper adds queued steps
+  together, so a burst cannot run behind.
+- The helper's `swipe_reverse` setting also applies to `g-next`/`g-prev`.
+- #4 (volume only after a manual change): spotifyd 0.4.2 caches its MPRIS
+  `Volume` at 1.0 until a librespot VolumeChanged event (source:
+  `src/dbus_mpris.rs`). librespot 0.8 also sends that event when the device
+  becomes active (`connect/src/spirc.rs` `handle_activate`), so on the laptop
+  the stale window may be short or absent; the cause is not proven there.
+  Reproduced with fake players (stale 1.0, and unreadable until set) and
+  fixed in `Player.volume_step` for both; confirm on the laptop.
+- 2.3 panel click-catcher (#2) and the `vol-set` message are not part of this
+  branch.
+- Known limit: Linux queues at most `net.unix.max_dgram_qlen` (default 10)
+  datagrams for the helper. If the helper's main loop stalls, extra volume
+  steps are dropped (logged), never delayed.

@@ -1,13 +1,33 @@
-// Vinyl Bar module for Waybar 0.16 (~/.config/waybar/config, JSONC).
+// Vinyl Bar modules for Waybar 0.16 (~/.config/waybar/config, JSONC).
 //
-// 1. Put "custom/vinyl" FIRST in "modules-right":
-//      "modules-right": ["custom/vinyl", "pulseaudio", "tray", ...],
-// 2. Copy the "custom/vinyl" block below next to the other module blocks.
-// 3. Reload Waybar (pkill -SIGUSR2 waybar, or restart it).
+// Use ONE of the two blocks below.
 //
-// "vinyl-bar" must be on Waybar's PATH. If it lives in ~/.local/bin and
-// Waybar cannot find it, use the full path in every line below.
+// A. "cffi/vinyl" (recommended): the native module. It runs inside Waybar,
+//    sees each touchpad swipe as one gesture and starts no process per
+//    scroll step. Needs vinyl_bar_waybar.so (make install, or the Arch
+//    package).
+// B. "custom/vinyl": the old script module. Use it if you cannot build the
+//    native module or your bar is not Waybar 0.16+. Swipes are less reliable
+//    (see README "Waybar module (native)").
+//
+// 1. Put the module name FIRST in "modules-right":
+//      "modules-right": ["cffi/vinyl", "pulseaudio", "tray", ...],
+// 2. Copy its block below next to the other module blocks.
+// 3. Restart Waybar (a reload with SIGUSR2 is enough for B; for A restart it
+//    the first time, so Waybar loads the library).
 {
+    "cffi/vinyl": {
+        // Full path; Waybar does not expand ~. With make install:
+        //   /home/YOU/.local/lib/vinyl-bar/vinyl_bar_waybar.so
+        "module_path": "/usr/lib/vinyl-bar/vinyl_bar_waybar.so",
+        // Optional:
+        // "command": "/home/YOU/.local/bin/vinyl-bar",  // if Waybar cannot find vinyl-bar
+        // "min-width": 36,         // width of the touch area in pixels
+        // "swipe-reverse": false,  // true swaps previous and next
+        // "debug": false           // log every gesture to Waybar's log
+        "tooltip": true
+    },
+
     "custom/vinyl": {
         // Long-running helper. It prints one JSON line per change and
         // listens for the `vinyl-bar ctl` commands below.

@@ -1,4 +1,4 @@
-# Vinyl Bar: interface contract (v0.2)
+# Vinyl Bar: interface contract (v0.3)
 
 The parts of Vinyl Bar must follow this file. Change it together with the code.
 
@@ -30,10 +30,15 @@ vinyl_bar/
     layer.py         gtk4-layer-shell loading
     closemark.py     focus-loss close mark (window mode)
     window.py, views.py, nowplaying.py, menu.py, widgets.py, ...
-contrib/waybar/      module JSONC + CSS snippet
+contrib/waybar/      module JSONC (cffi/vinyl and custom/vinyl) + CSS snippet
 contrib/hyprland/    vinyl-bar.lua gesture snippet
+native/              Waybar CFFI module in C (meson)
+  module.c           vinyl_bar_waybar.so: widgets, status child, socket
+  gesture.c/.h       gesture recognizer (no GTK)
+  json.c/.h          JSON reader for status lines and config values
+  tests/             C unit tests, test-host.c (Waybar-like loader)
 bin/vinyl-bar        launcher: python3 -m vinyl_bar "$@"
-tests/               test_*.py, stdlib unittest
+tests/               test_*.py, stdlib unittest; data/ recorded touchpad trace
 ```
 
 ## cli.py
@@ -161,6 +166,11 @@ GDBus.
 - `state() -> LocalState`.
 - `play_pause()`, `next()`, `previous()`, `volume_step(delta_pct)`: MPRIS when
   the player is present, else the Web API on the `device_name` device.
+  `volume_step` reads MPRIS `Volume` (GetAll, then Get). If it is unreadable,
+  or it is a spotifyd `1.0` this Player has not seen change (spotifyd 0.4.2
+  starts at `u16::MAX`), the Web API device volume is the start value; the
+  new value is still set over MPRIS. Unknown everywhere: `VinylBarError`
+  "Volume is not known yet. Change it once in Spotify."
 - `local_command("Play"|"Pause"|"PlayPause"|"Next"|"Previous") -> bool`,
   `local_seek(ms) -> bool` (MPRIS `SetPosition`, else relative `Seek`),
   `local_set_volume(pct) -> bool`: MPRIS only; False when not possible.
@@ -173,10 +183,49 @@ GDBus.
 
 One JSON line per change:
 `{"text": "<glyph>", "alt": "playing|paused|off", "class": "playing|paused|off", "tooltip": "<pango-escaped lines>"}`.
-`text` never holds song text. Listens on `control_socket()` for the words in
-`ctl.COMMANDS` (`next`, `prev`, `toggle`, `play-pause`, `vol-up`, `vol-down`).
-Debounce: one song change per 1.0 s; volume ignored for 0.5 s after a song
-change. `swipe_reverse` is read for each command.
+`text` never holds song text. Listens on `control_socket()` (UNIX datagram,
+mode 0600, one message per datagram, ASCII, at most 64 bytes) for:
+
+| Message | Sender | Action | Debounce |
+|---|---|---|---|
+| `next`, `prev` | `vinyl-bar ctl`, keybinds, `custom/vinyl` | next / previous song | one song change per 1.0 s |
+| `vol-up`, `vol-down` | same | volume ±5 % | ignored for 0.5 s after a song change |
+| `toggle`, `play-pause` | same | play / pause | none |
+| `g-next`, `g-prev` | native module | next / previous song | none (the module sends one per swipe) |
+| `g-vol <±pct>` | native module | volume step, e.g. `g-vol +10`, `g-vol -5`; integer 1..100 with optional sign | none |
+
+`ctl.parse_message(text) -> (word, arg) | None` checks a message; anything
+else is dropped. `g-next`/`g-prev` still start the 1.0 s lock for the old
+words. `swipe_reverse` is read for each `next`/`prev`/`g-next`/`g-prev`.
+Queued volume steps are added together into one player call.
+`VINYL_BAR_DEBUG=1` logs each message with its monotonic receive time.
+`vinyl-bar ctl` accepts only the old words.
+
+## native/ — Waybar CFFI module (`vinyl_bar_waybar.so`)
+
+Waybar 0.16 CFFI ABI version 2; exports only `wbcffi_version`,
+`wbcffi_init`, `wbcffi_deinit`. Config values arrive as JSON text: keys
+`command` (string, default `vinyl-bar`), `min-width` (0..1000, default 36),
+`swipe-reverse` (bool), `tooltip` (bool), `debug` (bool; also
+`VINYL_BAR_DEBUG=1`). Others are ignored.
+
+- Widgets: a GtkEventBox (hit area, at least `min-width` px, full height) in
+  Waybar's module box, holding a GtkLabel named `vinyl` with classes `module`
+  and one of `playing|paused|off`. :hover is passed to the label.
+- Status: one `<command> status` child (GSubprocess, argv), stdout read line
+  by line asynchronously (`json.c`: `text`, `class`, `tooltip`). Restart
+  after 1, 2, 4 … 30 s; back to 1 s after a child ran 10 s.
+- Commands: non-blocking datagrams to `$XDG_RUNTIME_DIR/vinyl-bar.sock`
+  (else `<tmp>/vinyl-bar-<uid>/vinyl-bar.sock`, as `paths.runtime_dir()`).
+  Busy or absent helper: dropped, logged at most once a minute.
+- Clicks: button 1 release → `<command> toggle` (g_spawn_async, reaped by
+  GLib); button 3 release → `play-pause`; others nothing. All clicks and
+  scrolls return TRUE, so Waybar's own handlers never run.
+- Gestures (`gesture.c`, no GTK): see the parameter notes at the top of
+  `gesture.c`. Smooth events from a `GDK_SOURCE_MOUSE` device are wheel
+  events; once a wheel notch was seen they are ignored (GTK 3 sends both).
+- Event times come from the compositor (`GdkEventScroll.time`, ms), so a
+  late main loop does not split or merge gestures.
 
 ## doctor.py
 

@@ -17,6 +17,7 @@ Vinyl Bar does not bundle them. Each keeps its own license.
 | [GTK 4](https://gitlab.gnome.org/GNOME/gtk) | User interface | LGPL-2.1-or-later |
 | [libadwaita](https://gitlab.gnome.org/GNOME/libadwaita) | User interface | LGPL-2.1-or-later |
 | [gtk4-layer-shell](https://github.com/wmww/gtk4-layer-shell) | Layer panel on Wayland (optional) | MIT |
+| [GTK 3](https://gitlab.gnome.org/GNOME/gtk) and GLib | Native Waybar module (`native/`, links to them; Waybar loads it) | LGPL-2.1-or-later |
 
 ## Optional programs
 

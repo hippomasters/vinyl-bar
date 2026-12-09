@@ -1,24 +1,35 @@
 /* Vinyl Bar icon colours for ~/.config/waybar/style.css
  *
- * 1. Add #custom-vinyl to the two shared selector lists you already have:
+ * The native module ("cffi/vinyl") names its icon #vinyl; the old script
+ * module ("custom/vinyl") names it #custom-vinyl. The rules below cover both.
  *
- *      ..., #clock, #custom-vinyl {
+ * 1. Add #vinyl (or #custom-vinyl) to the two shared selector lists you
+ *    already have:
+ *
+ *      ..., #clock, #vinyl {
  *          padding: 0 8px;
  *          margin: 4px 0px;
  *          color: #D0D0D0;
  *      }
  *
- *      ..., #clock:hover, #custom-vinyl:hover {
+ *      ..., #clock:hover, #vinyl:hover {
  *          color: #FFFFFF;
  *          text-shadow: 0 0 10px rgba(255, 255, 255, 0.9);
  *      }
  *
  * 2. Paste the rules below AFTER those two lists.
  *
- * The helper sets one class: playing, paused or off. The icon is white in
- * every state; the glyph itself shows the state (turntable = playing,
- * disc player = paused or off). Hover adds the shared glow.
+ * The icon has one class: playing, paused or off. It is white in every
+ * state; the glyph itself shows the state (turntable = playing, disc player
+ * = paused or off). Hover adds the shared glow. The native module's touch
+ * area is at least 36 px wide and as high as the bar, whatever the padding.
  */
+
+#vinyl.playing,
+#vinyl.paused,
+#vinyl.off {
+    color: #FFFFFF;
+}
 
 #custom-vinyl.playing,
 #custom-vinyl.paused,
