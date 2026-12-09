@@ -112,6 +112,9 @@ class GioBus:
     def get_all(self, name: str, path: str, iface: str) -> dict:
         return dict(self.call(name, path, PROPS_IFACE, "GetAll", "s", (iface,))[0])
 
+    def get_property(self, name: str, path: str, iface: str, prop: str) -> Any:
+        return self.call(name, path, PROPS_IFACE, "Get", "ss", (iface, prop))[0]
+
     def set_property(self, name: str, path: str, iface: str, prop: str,
                      signature: str, value: Any) -> None:
         conn = self._connection()
@@ -150,6 +153,10 @@ def _is_mpris_name(name: str) -> bool:
 
 def _is_spotifyd_name(name: str) -> bool:
     return _is_mpris_name(name) or name.startswith(CONTROLS_PREFIX)
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _state_from_props(props: dict) -> LocalState:
@@ -193,6 +200,9 @@ class Player:
         self._identities: dict[str, str] = {}  # MPRIS bus name -> Identity
         self._last_name: str | None = None
         self._can_start: tuple[float, bool] | None = None
+        # MPRIS names whose Volume this Player has set or seen change (see
+        # _current_volume).
+        self._volume_confirmed: set[str] = set()
 
     # -- helpers -------------------------------------------------------
 
@@ -443,24 +453,69 @@ class Player:
         self.client.previous(device_id=dev.id)
 
     def volume_step(self, delta_pct: int) -> None:
-        """Change the Vinyl device volume by delta_pct percent (e.g. +5 / -5)."""
+        """Change the Vinyl device volume by delta_pct percent (e.g. +5 / -5).
+
+        Over MPRIS when the player is there, from the best known current
+        volume (see _current_volume); else on the Vinyl device over the Web API.
+        """
         name = self.mpris_name()
         if name:
-            try:
-                props = self._bus.get_all(name, MPRIS_PATH, PLAYER_IFACE)
-                current = props.get("Volume")
-                if isinstance(current, (int, float)):
-                    new = max(0.0, min(1.0, round(float(current) + delta_pct / 100.0, 2)))
+            current = self._current_volume(name)
+            if current is not None:
+                new = max(0.0, min(1.0, round(current + delta_pct / 100.0, 2)))
+                try:
                     self._bus.set_property(name, MPRIS_PATH, PLAYER_IFACE, "Volume", "d", new)
+                    self._volume_confirmed.add(name)
                     return
-            except BusError:
-                pass
+                except BusError:
+                    pass
+            elif self._mpris_present(name):
+                raise errors.VinylBarError("Volume is not known yet. Change it once in Spotify.")
         self._require_running()
         dev = self.client.find_device(self.settings.device_name)
         if dev.volume_percent is None:
             raise errors.VinylBarError("Volume cannot be changed on this device")
         new_pct = max(0, min(100, dev.volume_percent + int(delta_pct)))
         self.client.set_volume(new_pct, device_id=dev.id)
+
+    # Volume before the first change. Some players do not report a usable
+    # MPRIS Volume until it has changed once:
+    # - spotifyd 0.4.2 starts its cached value at 1.0 (u16::MAX) and updates
+    #   it only on a librespot VolumeChanged event;
+    # - others leave Volume out (or fail to read it) until it is set.
+    # Stepping from such a value gives a jump to 100 % or nothing at all.
+    # So: an unreadable Volume, or a spotifyd 1.0 that this Player has not
+    # seen change, is checked against the Web API's volume for the device.
+    def _mpris_volume(self, name: str) -> float | None:
+        try:
+            value = self._bus.get_all(name, MPRIS_PATH, PLAYER_IFACE).get("Volume")
+        except BusError:
+            value = None
+        if not _is_number(value):
+            try:
+                value = self._bus.get_property(name, MPRIS_PATH, PLAYER_IFACE, "Volume")
+            except BusError:
+                value = None
+        return float(value) if _is_number(value) else None
+
+    def _api_volume(self) -> float | None:
+        try:
+            pct = self.client.find_device(self.settings.device_name).volume_percent
+        except Exception:  # noqa: BLE001 - not logged in, offline, no device: no answer
+            return None
+        return pct / 100.0 if _is_number(pct) else None
+
+    def _current_volume(self, name: str) -> float | None:
+        value = self._mpris_volume(name)
+        trusted = value is not None and not (
+            value >= 1.0 and _is_mpris_name(name) and name not in self._volume_confirmed)
+        if trusted:
+            return value
+        api = self._api_volume()
+        return api if api is not None else value
+
+    def _mpris_present(self, name: str) -> bool:
+        return self._bus.get_name_owner(name) is not None
 
     # -- events --------------------------------------------------------
 
@@ -502,6 +557,9 @@ class Player:
 
         def on_props(sender, _path, _iface, _member, args):
             if args and args[0] == PLAYER_IFACE and from_spotifyd(sender):
+                changed = args[1] if len(args) > 1 and isinstance(args[1], dict) else {}
+                if "Volume" in changed and self._last_name:
+                    self._volume_confirmed.add(self._last_name)
                 emit()
 
         def on_seeked(sender, _path, _iface, _member, _args):

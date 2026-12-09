@@ -75,6 +75,12 @@ class FakeBus:
         self._check("set_property")
         self.sets.append((name, path, iface, prop, signature, value))
 
+    def get_property(self, name, path, iface, prop):
+        self._check("get_property")
+        if prop not in self.props:
+            raise player.BusError(f"No such property {prop}")
+        return self.props[prop]
+
     def subscribe(self, sender, iface, member, path, callback):
         sid = self._next
         self._next += 1
@@ -273,6 +279,55 @@ class ControlTests(unittest.TestCase):
         p, bus, _ = make(props=dict(PROPS, Volume=0.98))
         p.volume_step(5)
         self.assertEqual(bus.sets[-1][5], 1.0)
+
+    def test_volume_step_without_readable_volume_uses_web_api_level(self):
+        props = {k: v for k, v in PROPS.items() if k != "Volume"}
+        client = FakeClient([VINYL_ACTIVE])  # Web API: 40 %
+        p, bus, _ = make(props=props, client=client)
+        p.volume_step(5)
+        self.assertEqual(bus.sets[-1][3:], ("Volume", "d", 0.45))  # set over MPRIS
+        self.assertNotIn("set_volume", [c[0] for c in client.calls])
+
+    def test_volume_step_get_used_when_getall_lacks_volume(self):
+        props = {k: v for k, v in PROPS.items() if k != "Volume"}
+        p, bus, _ = make(props=props)
+        bus.get_all = lambda *a: dict(props)          # GetAll without Volume...
+        bus.props = dict(PROPS)                       # ...but Get answers
+        p.volume_step(5)
+        self.assertEqual(bus.sets[-1][5], 0.47)
+
+    def test_spotifyd_full_volume_is_checked_once(self):
+        client = FakeClient([VINYL_ACTIVE])
+        p, bus, _ = make(props=dict(PROPS, Volume=1.0), client=client)
+        p.volume_step(-5)
+        self.assertEqual(bus.sets[-1][5], 0.35)
+        bus.props["Volume"] = 0.35
+        p.volume_step(-5)
+        self.assertEqual(bus.sets[-1][5], 0.3)
+        self.assertEqual([c[0] for c in client.calls], ["find_device"])
+
+    def test_spotifyd_full_volume_trusted_after_a_change_signal(self):
+        client = FakeClient([VINYL_ACTIVE])
+        p, bus, _ = make(props=dict(PROPS, Volume=1.0), client=client)
+        p.subscribe(lambda *_: None)
+        bus.emit(":1.7", player.MPRIS_PATH, player.PROPS_IFACE, "PropertiesChanged",
+                 (player.PLAYER_IFACE, {"Volume": 1.0}, []))
+        p.volume_step(-5)
+        self.assertEqual(bus.sets[-1][5], 0.95)
+        self.assertEqual(client.calls, [])
+
+    def test_full_volume_without_web_api_answer(self):
+        p, bus, _ = make(props=dict(PROPS, Volume=1.0), client=FakeClient())  # no device
+        p.volume_step(-5)
+        self.assertEqual(bus.sets[-1][5], 0.95)
+
+    def test_volume_unknown_everywhere(self):
+        props = {k: v for k, v in PROPS.items() if k != "Volume"}
+        p, bus, _ = make(props=props, client=FakeClient())
+        with self.assertRaises(errors.VinylBarError) as cm:
+            p.volume_step(5)
+        self.assertEqual(cm.exception.user_message, "Volume is not known yet. Change it once in Spotify.")
+        self.assertEqual(bus.sets, [])
 
     def test_api_fallback_play_pause_transfers_when_inactive(self):
         client = FakeClient([VINYL])
@@ -894,6 +949,154 @@ class GioBusTests(unittest.TestCase):
         p = player.Player(bus=bus, client=FakeClient(), settings=Settings(), run=RunRecorder(3))
         self.assertFalse(p.spotifyd_running())
         self.assertEqual(p.state(), LocalState(status="Off"))
+
+
+# ------------------------------------------- volume before the first change
+
+LAZY_XML = """
+<node>
+  <interface name="org.mpris.MediaPlayer2.Player">
+    <property name="PlaybackStatus" type="s" access="read"/>
+    <property name="Volume" type="d" access="readwrite"/>
+  </interface>
+</node>
+"""
+
+
+@unittest.skipUnless(_have_gdbus(), "needs dbus-daemon and PyGObject")
+class VolumeBeforeFirstChangeTests(unittest.TestCase):
+    """Owner report: bar volume swipes only worked after the volume had been
+    set once by hand. A player whose MPRIS Volume is not usable until the
+    first change must still get volume steps, from the swipe on.
+
+    Two player behaviours, each on a real private session bus:
+    - "hidden": Volume cannot be read (Get fails, GetAll leaves it out) until
+      it is set once.
+    - "stale": Volume reads 1.0 until it is set once. spotifyd 0.4.2 starts its
+      cached MPRIS volume at u16::MAX (src/dbus_mpris.rs: `volume: u16::MAX`)
+      and only updates it on a librespot VolumeChanged event.
+    The real volume is 60 %, and the Web API reports 60 % for the device.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from gi.repository import Gio, GLib
+
+        cls.Gio, cls.GLib = Gio, GLib
+        cls.daemon = subprocess.Popen(
+            ["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        )
+        cls.address = cls.daemon.stdout.readline().strip()
+        ready = threading.Event()
+        cls.thread = threading.Thread(target=cls._serve, args=(ready,), daemon=True)
+        cls.thread.start()
+        if not ready.wait(10):
+            raise RuntimeError("fake player did not start")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.loop.quit()
+        cls.thread.join(5)
+        cls.daemon.terminate()
+        cls.daemon.wait(5)
+        cls.daemon.stdout.close()
+
+    @classmethod
+    def _serve(cls, ready):
+        Gio, GLib = cls.Gio, cls.GLib
+        ctx = GLib.MainContext.new()
+        ctx.push_thread_default()
+        cls.loop = GLib.MainLoop.new(ctx, False)
+        conn = Gio.DBusConnection.new_for_address_sync(
+            cls.address,
+            Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+            None, None)
+        info = Gio.DBusNodeInfo.new_for_xml(LAZY_XML).interfaces[0]
+
+        def get_prop(conn_, sender, path, iface, prop):
+            if prop == "PlaybackStatus":
+                return GLib.Variant("s", "Playing")
+            if prop == "Volume":
+                if cls.mode == "hidden" and not cls.was_set:
+                    return None  # GDBus: error for Get, left out of GetAll
+                if cls.mode == "stale" and not cls.was_set:
+                    return GLib.Variant("d", 1.0)
+                return GLib.Variant("d", cls.real_volume)
+            return None
+
+        def set_prop(conn_, sender, path, iface, prop, value):
+            if prop != "Volume":
+                return False
+            cls.real_volume = value.unpack()
+            cls.was_set = True
+            cls.sets.append(cls.real_volume)
+            return True
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            conn.register_object("/org/mpris/MediaPlayer2", info, None, get_prop, set_prop)
+        for name in (CONTROLS, MPRIS):
+            conn.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                           "RequestName", GLib.Variant("(su)", (name, 0)), None,
+                           Gio.DBusCallFlags.NONE, 2000, None)
+        ready.set()
+        cls.loop.run()
+        ctx.pop_thread_default()
+
+    def setUp(self):
+        cls = type(self)
+        cls.real_volume = 0.6
+        cls.was_set = False
+        cls.sets = []
+        cls.mode = "hidden"
+
+    def make_player(self, api_volume=60):
+        self.client = FakeClient([Device("dv", "Vinyl", "Computer", True, api_volume)])
+        return player.Player(bus=player.GioBus(address=self.address), client=self.client,
+                             settings=Settings(), run=RunRecorder(3))
+
+    def api_calls(self):
+        return [c for c in self.client.calls if c[0] in ("find_device", "set_volume")]
+
+    def test_hidden_volume_first_swipe_works_over_mpris(self):
+        type(self).mode = "hidden"
+        p = self.make_player()
+        p.volume_step(5)
+        self.assertEqual(self.sets, [0.65])          # set over MPRIS, from the Web API's 60 %
+        self.assertNotIn("set_volume", [c[0] for c in self.client.calls])
+        p.volume_step(5)                              # now readable: no Web API needed
+        self.assertEqual(self.sets, [0.65, 0.7])
+        self.assertEqual([c[0] for c in self.api_calls()], ["find_device"])
+
+    def test_stale_volume_is_not_trusted_before_the_first_change(self):
+        type(self).mode = "stale"
+        p = self.make_player()
+        p.volume_step(-5)
+        self.assertEqual(self.sets, [0.55])           # not 0.95 (a jump up on a down swipe)
+        p.volume_step(5)
+        self.assertEqual(self.sets, [0.55, 0.6])
+        self.assertEqual([c[0] for c in self.api_calls()], ["find_device"])
+
+    def test_stale_volume_up_is_not_a_no_op(self):
+        type(self).mode = "stale"
+        p = self.make_player()
+        p.volume_step(5)
+        self.assertEqual(self.sets, [0.65])           # not 1.0 (clamped stale value)
+
+    def test_without_web_api_volume_uses_what_mpris_says(self):
+        type(self).mode = "stale"
+        p = self.make_player(api_volume=None)
+        p.volume_step(-5)
+        self.assertEqual(self.sets, [0.95])           # best effort: nothing better is known
+
+    def test_hidden_and_no_web_api_volume_says_so(self):
+        type(self).mode = "hidden"
+        p = self.make_player(api_volume=None)
+        with self.assertRaises(errors.VinylBarError) as cm:
+            p.volume_step(5)
+        self.assertIn("volume", cm.exception.user_message.lower())
+        self.assertEqual(self.sets, [])
 
 
 if __name__ == "__main__":
