@@ -219,7 +219,7 @@ class NativeModuleTest(NativeCase):
                 p = line.split()
                 events.append((int(p[0]), float(p[3]), float(p[4]), p[5] == "1"))
         gesture_of, travel, g = [], [], 0
-        for i, (t, dx, dy, stop) in enumerate(events):
+        for i, (t, _dx, dy, stop) in enumerate(events):
             if len(travel) <= g:
                 travel.append(0.0)
             gesture_of.append(g)
@@ -254,7 +254,7 @@ class NativeModuleTest(NativeCase):
         self.assertGreater(len(sent), 100)
         self.assertFalse([s for s in sent if s[0] >= 6], "sideways swipes changed the volume")
         # rate: at most one message per 30 ms, except the flush at is_stop
-        for prev, cur in zip(sent, sent[1:]):
+        for prev, cur in zip(sent, sent[1:], strict=False):
             if not cur[3]:
                 self.assertGreaterEqual(cur[2] - prev[2], 0.0295, (prev, cur))
 
