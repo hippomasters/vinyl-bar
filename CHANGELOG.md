@@ -18,6 +18,9 @@ Bar input, rebuilt from measurements on a real touchpad
 - CI builds the module on Arch, Debian and Fedora, replays the recorded
   touchpad trace in C tests, loads the module in a Waybar-like host under
   headless Sway, and builds it from the sdist.
+- `contrib/systemd/spotifyd-low-latency.conf`: an optional spotifyd drop-in
+  with a 30 ms audio buffer. Volume changes are heard after 35–45 ms instead
+  of ~150 ms (measured on a PipeWire laptop; no dropouts under full CPU load).
 
 ### Changed
 

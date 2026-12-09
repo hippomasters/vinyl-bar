@@ -39,6 +39,7 @@ include-package-data = false
 [tool.setuptools.data-files]
 "share/vinyl-bar/contrib/waybar" = ["contrib/waybar/vinyl-bar.jsonc", "contrib/waybar/vinyl-bar.css"]
 "share/vinyl-bar/contrib/hyprland" = ["contrib/hyprland/vinyl-bar.lua"]
+"share/vinyl-bar/contrib/systemd" = ["contrib/systemd/spotifyd-low-latency.conf"]
 
 [tool.setuptools.dynamic]
 version = {attr = "vinyl_bar.__version__"}

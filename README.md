@@ -222,6 +222,22 @@ spotifyd authenticate
 systemctl --user enable --now spotifyd
 ```
 
+### Faster volume changes (optional)
+
+spotifyd changes the volume inside the audio before it enters the sound
+server's buffer, so you hear a change only after that buffer plays out. On one
+test laptop (PipeWire) this was about 150 ms. A 30 ms buffer brought it to
+35–45 ms, with no dropouts under full CPU load. To use it:
+
+```sh
+mkdir -p ~/.config/systemd/user/spotifyd.service.d
+cp contrib/systemd/spotifyd-low-latency.conf ~/.config/systemd/user/spotifyd.service.d/
+systemctl --user daemon-reload && systemctl --user restart spotifyd
+```
+
+If the audio crackles on a slow or busy machine, raise `PULSE_LATENCY_MSEC` in
+that file (for example to 50).
+
 ### Single songs on stock spotifyd
 
 Stock spotifyd 0.4.2 rejects a Web API play of single songs with
