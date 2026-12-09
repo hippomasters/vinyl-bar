@@ -8,7 +8,7 @@ from dataclasses import replace
 
 from gi.repository import GLib
 
-from vinyl_bar import errors
+from vinyl_bar import ctl, errors, watchdog
 from vinyl_bar.panel import logic
 
 POLL_MS = 1500
@@ -199,6 +199,11 @@ class Controller:
         if isinstance(e, NeedsActiveDevice):
             self.emit("info", e.user_message)
             return
+        if isinstance(e, errors.DeviceNotFound) and self._reconnecting():
+            if self.mode == "loading":
+                self._set_mode("normal")
+            self.emit("info", watchdog.RECONNECT_INFO)
+            return
         if kind == "login":
             self._set_mode("login")
             return
@@ -211,6 +216,15 @@ class Controller:
         if self.mode == "loading":
             self._set_mode("normal")
         self.emit("error", e)
+
+    def _reconnecting(self) -> bool:
+        """After "player not found": ask the status helper's watchdog to check
+        the player now, and say whether it restarted the player a moment ago
+        (then the device is on its way back). Both are cheap local calls."""
+        if not getattr(self.settings, "player_watchdog", True):
+            return False
+        ctl.send(ctl.WATCHDOG_CHECK)
+        return watchdog.restarted_recently()
 
     # ---- optimistic helpers ------------------------------------------------
     def _optimistic(self, **changes) -> None:

@@ -257,6 +257,9 @@ class Doctor:
                                  'Start your Spotify player, or set "device_name" in '
                                  f"settings.json. {where}"))
         out.append(self._mpris_check(client))
+        connection = self._connection_check(devices, device)
+        if connection is not None:
+            out.append(connection)
         out.append(self._spotifyd_version())
         out.append(self._playback_check(test_playback, client, device))
         return out
@@ -264,14 +267,38 @@ class Doctor:
     def _mpris_check(self, client) -> Check:
         fix = ("Start your Spotify player. Until then the bar controls use the Web API. "
                "spotifyd shows on D-Bus only while it is the active device.")
+        self._player = None
+        self._mpris_known = False
         try:
-            player = self.player_factory(client, self.settings)
+            player = self._player = self.player_factory(client, self.settings)
             mpris = player.mpris_name()
+            self._mpris_known = True
         except Exception:  # noqa: BLE001 - D-Bus trouble is a failed check, not a crash
             mpris = None
+        self._mpris = mpris
         if mpris:
             return Check(f"MPRIS player: {mpris}", True)
         return Check("MPRIS player not found", False, fix)
+
+    def _connection_check(self, devices, device) -> Check | None:
+        """The incident the player watchdog fixes: the spotifyd unit runs but
+        lost its Spotify connection (no MPRIS player, not in the device
+        list). Only shown when it applies; offline is not this problem."""
+        if devices is None or device is not None or self._mpris or not self._mpris_known:
+            return None
+        from vinyl_bar import watchdog
+
+        try:
+            strict = getattr(self._player, "watchdog_mpris_name", None)
+            if strict is not None and strict():  # e.g. the official app is running
+                return None
+            if not (self._player.can_start_player() and watchdog.unit_active(self.run_cmd)):
+                return None
+        except Exception:  # noqa: BLE001 - unknown is not a diagnosis
+            return None
+        return Check("spotifyd active but not connected to Spotify", False,
+                     'Run "systemctl --user restart spotifyd". The Vinyl Bar status helper '
+                     "does this by itself after about a minute (setting player_watchdog).")
 
     def _spotifyd_version(self) -> Check:
         exe = self.which("spotifyd")

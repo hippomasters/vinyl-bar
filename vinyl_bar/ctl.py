@@ -35,6 +35,9 @@ VOLUME_COMMANDS = ("vol-up", "vol-down")
 GESTURE_COMMANDS = ("g-next", "g-prev", "g-vol")
 GESTURE_TRACK_COMMANDS = ("g-next", "g-prev")
 GESTURE_VOLUME_MAX_PCT = 100
+# Sent over the socket by the panel when a command failed with "player not
+# found": the status helper's player watchdog then checks the connection now.
+WATCHDOG_CHECK = "watchdog-check"
 
 TRACK_LOCK_S = 1.0          # at most one song change per second
 VOLUME_AFTER_TRACK_S = 0.5  # ignore volume steps right after a song change
@@ -48,7 +51,7 @@ def parse_message(text: str) -> tuple[str, int | None] | None:
 
     "next" -> ("next", None); "g-vol -5" -> ("g-vol", -5).
     """
-    if text in COMMANDS or text in GESTURE_TRACK_COMMANDS:
+    if text in COMMANDS or text in GESTURE_TRACK_COMMANDS or text == WATCHDOG_CHECK:
         return (text, None)
     word, sep, arg = text.partition(" ")
     if word != "g-vol" or not sep:
