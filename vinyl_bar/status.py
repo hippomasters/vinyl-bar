@@ -138,8 +138,13 @@ class StatusHelper:
     def __init__(self, player_factory: Callable, out, *, clock: Callable[[], float] = time.monotonic,
                  logged_in: Callable[[], bool] = _credentials_exist,
                  settings_loader: Callable = _load_settings,
-                 run_action: Callable[[tuple], None] | None = None):
+                 run_action: Callable[[tuple], None] | None = None,
+                 watchdog_factory: Callable | None = None):
         self.player_factory = player_factory
+        # Builds the player watchdog thread (vinyl_bar/watchdog.py); run()
+        # starts it only in the helper that owns the control socket.
+        self.watchdog_factory = watchdog_factory
+        self._watchdog = None
         self.out = out
         self.clock = clock
         self.logged_in = logged_in
@@ -264,6 +269,33 @@ class StatusHelper:
             self.emit(render(self._state, self._logged, position_us=self._position(now)))
         return self._delay(self._position(self.clock()))
 
+    # --- player watchdog ------------------------------------------------
+    def start_watchdog(self) -> None:
+        """Start the watchdog once. Only the control socket owner calls this,
+        so two bars (two helpers) never restart the player twice."""
+        if self._watchdog is not None or self.watchdog_factory is None:
+            return
+        try:
+            thread = self.watchdog_factory()
+            if thread is not None:
+                thread.start()
+        except Exception as exc:  # noqa: BLE001 - the bar must work without it
+            self.log(f"cannot start the player watchdog: {exc}")
+            return
+        self._watchdog = thread
+
+    def stop_watchdog(self) -> None:
+        thread, self._watchdog = self._watchdog, None
+        if thread is not None:
+            thread.stop()
+
+    def request_watchdog_check(self) -> None:
+        """Check the player connection now (thread-safe). The watchdog still
+        keeps its own 30 s floor and API back-off."""
+        thread = self._watchdog
+        if thread is not None:
+            thread.request_check()
+
     # --- commands -------------------------------------------------------
     def handle_command(self, message: str) -> bool:
         """One socket message: an old `ctl` word or a gesture word with its
@@ -272,6 +304,9 @@ class StatusHelper:
         if parsed is None:
             return False
         word, arg = parsed
+        if word == ctl.WATCHDOG_CHECK:  # from the panel; not a player action
+            self.request_watchdog_check()
+            return True
         now = self.clock()
         accepted = self.debouncer.accept(word, now)
         if self.debug:  # VINYL_BAR_DEBUG=1: timing of every command
@@ -294,6 +329,10 @@ class StatusHelper:
             return
         try:
             ctl.perform(player, action)
+        except errors.DeviceNotFound as exc:
+            # The player may be running but disconnected from Spotify.
+            self.log(f"{action[0]}: {exc.user_message}")
+            self.request_watchdog_check()
         except errors.VinylBarError as exc:
             self.log(f"{action[0]}: {exc.user_message}")
         except Exception as exc:  # noqa: BLE001
@@ -464,6 +503,23 @@ def _player_factory():
     return Player()
 
 
+def _watchdog_factory():
+    """The player watchdog thread, with its own Player and SpotifyClient (the
+    action worker's are never shared across threads). None in fake mode."""
+    if os.environ.get("VINYL_BAR_FAKE") == "1":
+        return None
+    from vinyl_bar import watchdog
+    from vinyl_bar.api import SpotifyClient
+    from vinyl_bar.player import Player
+
+    def make_player(current):
+        return Player(settings=current)
+
+    dog = watchdog.PlayerWatchdog(make_player(_load_settings()), SpotifyClient,
+                                  player_factory=make_player)
+    return watchdog.WatchdogThread(dog)
+
+
 def run(argv: list[str] | None = None, player_factory: Callable | None = None) -> int:
     if argv:
         print("usage: vinyl-bar status", file=sys.stderr)
@@ -477,7 +533,8 @@ def run(argv: list[str] | None = None, player_factory: Callable | None = None) -
     out = open(sys.stdout.fileno(), "w", encoding="utf-8", errors="replace",
                newline="\n", closefd=False)
     loop = GLib.MainLoop()
-    helper = StatusHelper(player_factory or _player_factory, out)
+    helper = StatusHelper(player_factory or _player_factory, out,
+                          watchdog_factory=_watchdog_factory if player_factory is None else None)
     server = ControlServer()
     timers = {"tick": None, "refresh": False}
 
@@ -524,6 +581,7 @@ def run(argv: list[str] | None = None, player_factory: Callable | None = None) -
     def try_server():
         if server.sock is None and server.acquire():
             GLib.io_add_watch(server.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN, on_socket)
+            helper.start_watchdog()
 
     def housekeeping():
         helper.housekeeping()
@@ -548,6 +606,7 @@ def run(argv: list[str] | None = None, player_factory: Callable | None = None) -
         if not helper.closed:
             loop.run()
     finally:
+        helper.stop_watchdog()
         worker.stop()
         server.close()
         try:
