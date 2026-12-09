@@ -203,6 +203,8 @@ class _Data:
             ("Lantern Walk", "Night Owl Radio", "purple-dots",
              take(["Ember Walk", "Paper Moons", "Lantern Light"], 50, 170)),
             ("Morning Commute", OWNER, "bluesky", take(["Morning Light", "Seawall"], 20, 60)),
+            # Short: overflows the list by less than the compact strip gains.
+            ("Short Walk", OWNER, "teal", take(["Driftwood", "Salt Air"], 6, 210)),
         ]
         playlists, playlist_tracks = [], {}
         for name, owner, style, items in playlists_spec:
