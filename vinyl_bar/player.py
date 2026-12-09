@@ -44,6 +44,14 @@ DBUS_PATH = "/org/freedesktop/DBus"
 CALL_TIMEOUT_MS = 2000
 SYSTEMCTL_TIMEOUT_S = 20
 CAN_START_CACHE_S = 30.0
+# Volume steps: the volume this Player set last is the base for the next step
+# for this long, instead of reading the player's Volume back. A swipe sends a
+# step every 30 ms; spotifyd reports a new Volume only after librespot has
+# applied it (heard 35-45 ms after the write on the owner's laptop), so a
+# read-back during a swipe can return the old value and lose a step. After a
+# pause this long the player is asked again (the volume may have changed
+# elsewhere).
+VOLUME_TARGET_TTL_S = 1.0
 
 
 class BusError(Exception):
@@ -203,6 +211,9 @@ class Player:
         # MPRIS names whose Volume this Player has set or seen change (see
         # _current_volume).
         self._volume_confirmed: set[str] = set()
+        # (MPRIS name, percent, monotonic time) of the last volume this
+        # Player set over MPRIS (see VOLUME_TARGET_TTL_S).
+        self._volume_target: tuple[str, int, float] | None = None
 
     # -- helpers -------------------------------------------------------
 
@@ -419,8 +430,10 @@ class Player:
         value = max(0.0, min(1.0, round(int(pct) / 100.0, 2)))
         try:
             self._bus.set_property(name, MPRIS_PATH, PLAYER_IFACE, "Volume", "d", value)
+            self._volume_target = (name, round(value * 100), self._clock())
             return True
         except BusError:
+            self._volume_target = None
             return False
 
     def play_pause(self) -> None:
@@ -453,22 +466,27 @@ class Player:
         self.client.previous(device_id=dev.id)
 
     def volume_step(self, delta_pct: int) -> None:
-        """Change the Vinyl device volume by delta_pct percent (e.g. +5 / -5).
+        """Change the Vinyl device volume by delta_pct percent (e.g. +5 / -5),
+        clamped to 0..100 %.
 
-        Over MPRIS when the player is there, from the best known current
-        volume (see _current_volume); else on the Vinyl device over the Web API.
+        Over MPRIS when the player is there: one absolute Set of base +
+        delta, where the base is the volume this Player set less than
+        VOLUME_TARGET_TTL_S ago, else the best known current volume (see
+        _current_volume). Else on the Vinyl device over the Web API.
         """
         name = self.mpris_name()
         if name:
-            current = self._current_volume(name)
-            if current is not None:
-                new = max(0.0, min(1.0, round(current + delta_pct / 100.0, 2)))
+            base = self._volume_base(name)
+            if base is not None:
+                new_pct = max(0, min(100, base + int(delta_pct)))
                 try:
-                    self._bus.set_property(name, MPRIS_PATH, PLAYER_IFACE, "Volume", "d", new)
+                    self._bus.set_property(name, MPRIS_PATH, PLAYER_IFACE, "Volume", "d",
+                                           new_pct / 100.0)
                     self._volume_confirmed.add(name)
+                    self._volume_target = (name, new_pct, self._clock())
                     return
                 except BusError:
-                    pass
+                    self._volume_target = None
             elif self._mpris_present(name):
                 raise errors.VinylBarError("Volume is not known yet. Change it once in Spotify.")
         self._require_running()
@@ -477,6 +495,18 @@ class Player:
             raise errors.VinylBarError("Volume cannot be changed on this device")
         new_pct = max(0, min(100, dev.volume_percent + int(delta_pct)))
         self.client.set_volume(new_pct, device_id=dev.id)
+
+    def _volume_base(self, name: str) -> int | None:
+        """The volume (whole percent) a step on `name` starts from."""
+        target = self._volume_target
+        if target is not None and target[0] == name:
+            age = self._clock() - target[2]
+            if 0 <= age < VOLUME_TARGET_TTL_S:
+                return target[1]
+        current = self._current_volume(name)
+        if current is None:
+            return None
+        return max(0, min(100, int(current * 100 + 0.5)))
 
     # Volume before the first change. Some players do not report a usable
     # MPRIS Volume until it has changed once:
