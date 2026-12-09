@@ -43,6 +43,18 @@ Bar input, rebuilt from measurements on a real touchpad
   panel jittered and the last songs could not be reached. Now Playing now
   becomes compact only if the list can still scroll after that, and grows back
   only when you scroll to the top.
+- spotifyd could stay `active (running)` but lose its Spotify connection
+  for good (log: `Websocket peer does not respond.`; librespot 0.8.0 does
+  not recover from it). Spotify then listed no device and the panel said
+  "Spotify player not found" until a manual `systemctl --user restart
+  spotifyd`. The bar helper now has a player watchdog: when the spotifyd user
+  service is active, no Spotify MPRIS player is present and Spotify has not
+  listed `device_name` for at least 60 s (2 checks), it restarts spotifyd, at
+  most once every 10 minutes, never while offline. A "player not found" from a
+  bar or panel command checks at once. The panel shows "Reconnecting the
+  player…" after a restart, and `vinyl-bar doctor` reports "spotifyd active
+  but not connected to Spotify". New setting `player_watchdog` (default
+  `true`). (Tested with fakes; not yet confirmed on real hardware.)
 
 ## 0.2.0 (9 December 2026)
 

@@ -560,6 +560,7 @@ default for each missing or bad value. The gear in the panel changes
 | `panel_mode` | `"auto"` | `"auto"` (layer panel if possible, else a window), `"layer"`, `"window"`. |
 | `panel_anchor` | `"auto"` | `"auto"`, `"bottom-right"`, `"bottom-left"`, `"top-right"`, `"top-left"`, `"bottom-center"`, `"top-center"`. |
 | `panel_margin` | `56` | Distance in px from the bottom (or top, for top anchors) of the screen, 0 to 1000. |
+| `player_watchdog` | `true` | `true`: the bar helper restarts spotifyd when it runs but lost its Spotify connection (see [Troubleshooting](#troubleshooting)). `false` turns this off. |
 
 Example:
 
@@ -606,6 +607,7 @@ Run `vinyl-bar doctor` first.
 | `Not logged in` | Run `vinyl-bar login`. |
 | `Spotify Premium is required` | Playback control needs Premium. |
 | `Spotify player not found. Start it, or check device_name in the settings` | Start your player. Make sure that its Connect name is the same as `device_name`. The doctor lists the devices that Spotify sees. |
+| spotifyd runs (`active (running)`) but Spotify does not list it; the panel says `Spotify player not found` or `Reconnecting the player…`. The spotifyd log shows `Websocket peer does not respond.` | spotifyd lost its Spotify connection and does not reconnect by itself (a librespot bug). The bar helper restarts it for you: when the spotifyd user service is active, no Spotify MPRIS player is present and Spotify has not listed `device_name` for 1 minute, it runs `systemctl --user restart spotifyd`, at most once every 10 minutes. It does nothing while you are offline. To fix it at once: `systemctl --user restart spotifyd`. The doctor shows `spotifyd active but not connected to Spotify`. Turn the watchdog off with `"player_watchdog": false`. Its decisions are in Waybar's log (`vinyl-bar watchdog: …`). |
 | `Player is not running` / `spotifyd is stopped.` / `Start your Spotify player.` | Start your player: `systemctl --user start spotifyd`, or open the Spotify app. The Start button shows only for spotifyd with a user service. |
 | "This player can't start single songs; playing from the album instead." | Normal on stock spotifyd. See [Single songs on stock spotifyd](#single-songs-on-stock-spotifyd). |
 | `Spotify is not answering. Try again in a moment.` | Spotify's servers failed. When your local player is the active device, play, pause, next, previous, seek and volume still work over MPRIS. |
@@ -629,6 +631,7 @@ other data.
 | `~/.config/vinyl-bar/settings.json` | Settings. No secrets. |
 | `~/.cache/vinyl-bar/covers/` | Cover art cache. |
 | `$XDG_RUNTIME_DIR/vinyl-bar.sock` | Control socket of the bar helper. Mode 0600. |
+| `$XDG_RUNTIME_DIR/player-watchdog.json` | When the bar helper last restarted spotifyd (for the panel's `Reconnecting the player…`). Mode 0600. |
 
 `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR` are used when set.
 Vinyl Bar does not print or log tokens.

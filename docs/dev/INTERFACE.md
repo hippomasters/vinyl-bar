@@ -19,6 +19,7 @@ vinyl_bar/
   models.py          dataclasses
   player.py          local player over MPRIS (D-Bus), Web API fallback
   status.py          Waybar status helper + control socket
+  watchdog.py        player watchdog: restarts a live but disconnected spotifyd
   ctl.py             `vinyl-bar ctl` client side
   fake.py            FakeSpotify for tests and UI work
   fake_player.py     FakePlayer for tests and UI work
@@ -57,7 +58,8 @@ runs. Each exposes `run(argv: list[str]) -> int`.
 `config_dir()`, `cache_dir()`, `runtime_dir()` (XDG; without
 `XDG_RUNTIME_DIR` a per-UID folder in the temp dir), `credentials_file()`,
 `settings_file()` (`settings.json`), `covers_dir()`,
-`control_socket()` = `runtime_dir()/vinyl-bar.sock`.
+`control_socket()` = `runtime_dir()/vinyl-bar.sock`,
+`watchdog_file()` = `runtime_dir()/player-watchdog.json`.
 
 ## settings.py
 
@@ -74,6 +76,7 @@ runs. Each exposes `run(argv: list[str]) -> int`.
 | `panel_anchor` | `"auto"` | `PANEL_ANCHORS`: auto, bottom-right, bottom-left, top-right, top-left, bottom-center, top-center |
 | `panel_margin` | `56` | int, 0 to `PANEL_MARGIN_MAX` (1000) |
 | `panel_mode` | `"auto"` | `PANEL_MODES`: auto, layer, window |
+| `player_watchdog` | `True` | bool |
 
 `load() -> Settings`: a bad field falls back to its default; valid fields are
 kept. `save(Settings)` writes atomically in a private folder.
@@ -157,6 +160,11 @@ GDBus.
   `org.mpris.MediaPlayer2.spotifyd*`, then `org.mpris.MediaPlayer2.spotify*`,
   then any `org.mpris.MediaPlayer2.*` whose `Identity` contains "spotify" (any
   case). With an explicit prefix, only that prefix (exact or `prefix.*`).
+- `watchdog_mpris_name()`: for the watchdog. Raises `BusError` when the bus
+  cannot be read (unknown is not absent). Returns a Spotify MPRIS player:
+  spotifyd, `org.mpris.MediaPlayer2.spotify*`, the configured prefix, or any
+  MPRIS name whose `Identity` contains "spotify" or cannot be read. Other
+  players (a browser tab) return None.
 - `uses_spotifyd()`, `spotifyd_running()` (alias `player_running()`): the
   configured player runs. spotifyd names and `systemctl --user is-active
   spotifyd` count only when the configured player is spotifyd.
@@ -193,6 +201,7 @@ mode 0600, one message per datagram, ASCII, at most 64 bytes) for:
 | `toggle`, `play-pause` | same | play / pause | none |
 | `g-next`, `g-prev` | native module | next / previous song | none (the module sends one per swipe) |
 | `g-vol <±pct>` | native module | volume step, e.g. `g-vol +10`, `g-vol -5`; integer 1..100 with optional sign | none |
+| `watchdog-check` | panel, after "player not found" | player watchdog checks now (still at most one device list read per 30 s) | none |
 
 `ctl.parse_message(text) -> (word, arg) | None` checks a message; anything
 else is dropped. `g-next`/`g-prev` still start the 1.0 s lock for the old
@@ -200,6 +209,41 @@ words. `swipe_reverse` is read for each `next`/`prev`/`g-next`/`g-prev`.
 Queued volume steps are added together into one player call.
 `VINYL_BAR_DEBUG=1` logs each message with its monotonic receive time.
 `vinyl-bar ctl` accepts only the old words.
+
+## watchdog.py — player watchdog
+
+Runs in `vinyl-bar status`, only in the helper that owns the control socket
+(`StatusHelper.start_watchdog()` after `ControlServer.acquire()`), on its own
+daemon thread (`WatchdogThread`) with its own `Player` and `SpotifyClient`. Not
+in fake mode. Research and tradeoffs: docs/dev/player-watchdog.md.
+
+`PlayerWatchdog(player, client_factory, *, settings_loader, run, clock, log,
+logged_in, on_restart, player_factory)`; `poll() -> seconds to sleep` (at most
+30), `request_check()` (thread-safe). Clock: `CLOCK_BOOTTIME` (suspend breaks
+the evidence window). Each check, in order:
+
+1. Settings unreadable, `player_watchdog` false, not logged in, or not
+   `player.can_start_player()` (configured player is spotifyd with a loaded
+   user unit): nothing.
+2. `watchdog_mpris_name()` finds a Spotify player: healthy.
+3. `systemctl --user is-active --quiet spotifyd` fails: nothing (the
+   watchdog never starts a stopped unit).
+4. Web API `devices()`, at most once per 30 s (60 s while healthy):
+   `NoConnection` → retry in 120 s; `RateLimited` → retry after
+   max(60 s, Retry-After); other errors → 60, 120 … 900 s. Errors reset the
+   evidence. `device_name` listed (case and spaces ignored): healthy.
+5. Not listed: evidence. A gap over 90 s between missing checks starts a new
+   window. Restart only after ≥ 60 s and ≥ 2 missing checks, and after the
+   MPRIS player, unit and settings are checked again.
+6. `systemctl --user restart spotifyd` (argv, timeout 20 s). At most once per
+   10 min; while restarts do not bring the device back the gap doubles up to
+   1 h; a healthy check resets it. A failed restart still uses the slot.
+   On success, writes `{"restarted_at": <boottime>}` to `watchdog_file()`
+   (private, no-follow).
+
+Every decision goes to stderr as `vinyl-bar watchdog: …`; a repeated decision
+is logged once. A player action that fails with `DeviceNotFound` (bar, socket)
+calls `request_check()`. `restarted_recently()`: the marker is under 60 s old.
 
 ## native/ — Waybar CFFI module (`vinyl_bar_waybar.so`)
 
@@ -236,6 +280,10 @@ marks ✓, ✗, –. Exit 0 when Python 3.11+, PyGObject, GTK 4, libadwaita, log
 and the Spotify connection pass. GTK and gtk4-layer-shell are probed in a child
 Python. `--test-playback` sends one `uris` play and pauses again if nothing was
 playing.
+When the spotifyd unit is active (and the configured player is spotifyd),
+Spotify is reachable, `device_name` is not listed and no Spotify MPRIS player
+is present, it adds the non-essential check "spotifyd active but not
+connected to Spotify" with the fix `systemctl --user restart spotifyd`.
 
 ## panel
 
@@ -255,6 +303,10 @@ playing.
 - Play/pause, next, previous, seek and volume use MPRIS first when the displayed
   device is active and named `device_name` and an MPRIS player is present;
   otherwise the Web API on the displayed device.
+- `DeviceNotFound` (with `player_watchdog` on): the controller sends
+  `watchdog-check` to the status helper; if the watchdog restarted the player
+  in the last 60 s (`watchdog.restarted_recently()`), it emits `info`
+  "Reconnecting the player…" instead of the error.
 
 ## fake.py and fake_player.py
 
