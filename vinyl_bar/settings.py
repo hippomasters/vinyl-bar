@@ -34,6 +34,9 @@ class Settings:
     panel_anchor: str = "auto"
     panel_margin: int = 56  # Waybar 38 + gap 10 + 8
     panel_mode: str = "auto"
+    # `vinyl-bar status` restarts spotifyd (systemd user unit) when it runs but
+    # has lost its Spotify connection. See vinyl_bar/watchdog.py.
+    player_watchdog: bool = True
 
 
 def valid_mpris_prefix(value) -> bool:

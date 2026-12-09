@@ -45,3 +45,8 @@ def covers_dir() -> Path:
 
 def control_socket() -> Path:
     return runtime_dir() / "vinyl-bar.sock"
+
+
+def watchdog_file() -> Path:
+    """When the player watchdog last restarted the player (read by the panel)."""
+    return runtime_dir() / "player-watchdog.json"

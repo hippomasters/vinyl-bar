@@ -83,3 +83,23 @@ class SettingsReviewTests(unittest.TestCase):
         self.assertEqual(victim.read_text(), "keep")
         self.assertEqual(settings.load(), settings.Settings())
         self.assertEqual(paths.settings_file().stat().st_mode & 0o777, 0o600)
+
+
+class PlayerWatchdogSettingTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patch = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+        paths.config_dir().mkdir(mode=0o700)
+
+    def test_default_on(self):
+        self.assertIs(settings.Settings().player_watchdog, True)
+
+    def test_load_and_bad_values(self):
+        paths.settings_file().write_text('{"player_watchdog": false}')
+        self.assertIs(settings.load().player_watchdog, False)
+        for bad in ('"no"', "0", "null", "[]"):
+            paths.settings_file().write_text('{"player_watchdog": %s}' % bad)
+            self.assertIs(settings.load().player_watchdog, True, bad)

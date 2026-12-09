@@ -297,6 +297,31 @@ class Player:
             self._last_name = name
         return name
 
+    def watchdog_mpris_name(self) -> str | None:
+        """For the player watchdog: a Spotify MPRIS player on the bus, or None.
+
+        Strict: a failed bus read raises BusError (unknown is not absent).
+        Any Spotify player counts (spotifyd, the official app, the configured
+        prefix, or an Identity that says Spotify), so a running official app
+        never leads to a spotifyd restart. Other players (a browser tab) do
+        not count, or they would block recovery for as long as they run. A
+        player whose Identity cannot be read counts as Spotify.
+        """
+        names = sorted(n for n in self._bus.list_names() if n.startswith(MPRIS_BASE))
+        prefix = self._prefix()
+        for n in names:
+            if (_has_prefix(n, MPRIS_PREFIX) or _has_prefix(n, OFFICIAL_PREFIX)
+                    or (prefix != "auto" and _has_prefix(n, prefix))):
+                return n
+        for n in names:
+            try:
+                identity = self._bus.get_all(n, MPRIS_PATH, ROOT_IFACE).get("Identity")
+            except BusError:
+                return n
+            if not isinstance(identity, str) or "spotify" in identity.casefold():
+                return n
+        return None
+
     def can_start_player(self) -> bool:
         """True if `systemctl --user start spotifyd` can start the player:
         the configured player is spotifyd and a spotifyd user unit exists."""

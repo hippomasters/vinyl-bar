@@ -36,6 +36,41 @@ PROPS = {
 }
 
 
+class WatchdogProbeTest(unittest.TestCase):
+    def test_bus_failure_is_not_absence(self):
+        bus = FakeBus([MPRIS])
+        p = player.Player(bus=bus, settings=Settings())
+        self.assertEqual(p.watchdog_mpris_name(), MPRIS)
+        bus.names.clear()
+        self.assertIsNone(p.watchdog_mpris_name())
+        bus.fail.add("list_names")
+        with self.assertRaises(player.BusError):
+            p.watchdog_mpris_name()
+
+    def test_only_spotify_players_count(self):
+        browser = "org.mpris.MediaPlayer2.firefox.instance_1_7"
+        official = "org.mpris.MediaPlayer2.spotify"
+        bus = FakeBus([browser, CONTROLS])
+        bus.identities[browser] = "Mozilla Firefox"
+        p = player.Player(bus=bus, settings=Settings())
+        self.assertIsNone(p.watchdog_mpris_name())       # a browser tab never blocks
+        bus.names.append(official)
+        self.assertEqual(p.watchdog_mpris_name(), official)
+        bus.names.remove(official)
+        other = "org.mpris.MediaPlayer2.ncspot"
+        bus.names.append(other)
+        bus.identities[other] = "ncspot (Spotify)"
+        self.assertEqual(p.watchdog_mpris_name(), other)
+        bus.identities[other] = "Music"
+        self.assertIsNone(p.watchdog_mpris_name())
+        bus.fail.add("get_all")                           # unknown identity counts
+        self.assertEqual(p.watchdog_mpris_name(), browser)
+        custom = player.Player(bus=FakeBus([other]),
+                               settings=Settings(mpris_bus_prefix="org.mpris.MediaPlayer2.ncspot"))
+        custom._bus.identities[other] = "Music"
+        self.assertEqual(custom.watchdog_mpris_name(), other)
+
+
 class FakeBus:
     def __init__(self, names=(), props=None, owners=None):
         self.names = list(names)
